@@ -245,7 +245,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit) {
             }
             Spacer(Modifier.height(20.dp))
             Text(
-                "TrackIt 2.0.0-alpha1",
+                "TrackIt 2.0.0-alpha2",
                 color = C.Muted2, fontSize = 14.sp,
                 modifier = Modifier.padding(horizontal = 22.dp),
             )

@@ -3,6 +3,10 @@ package io.github.monkeyddavid09.trackit
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -39,7 +43,7 @@ import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w411dp-h891dp-xhdpi")
+@Config(sdk = [35], qualifiers = "w360dp-h780dp-xhdpi") // GT 7T logical width
 class ScreenshotTest {
     @get:Rule val rule = createComposeRule()
     private val outDir = File(System.getenv("TRACKIT_SHOTS") ?: "/tmp/trackit-shots").apply { mkdirs() }
@@ -57,7 +61,8 @@ class ScreenshotTest {
         type = "show", traktId = id, title = title, year = 2023,
         overview = "A gripping story that unfolds episode by episode, full of twists and turns.",
         rating = rating, runtime = 45, genres = listOf("drama", "science-fiction"),
-        network = "HBO", status = "returning series", certification = "TV-MA",
+        network = "Netflix", status = "returning series", certification = "TV-MA",
+        trailer = "https://youtube.com/watch?v=example", commentCount = 62, votes = 4591,
         airedEpisodes = 47, watched = true, plays = 21,
         lastWatchedAt = "2027-01-01T10:00:00.000Z",
         watchedEps = 21, totalEps = 47,
@@ -81,12 +86,14 @@ class ScreenshotTest {
             Store(context).apply {
                 loggedIn = true; loaded = true
                 profile = UserProfile("dr_example", "Example", null, "2026-10-01T00:00:00.000Z", "India")
-                watchedShows.addAll(listOf(show("12 Monkeys", 1), show("Black Clover", 2, 8.5), show("Harry Potter", 3, 8.8)))
+                watchedShows.addAll(listOf(show("12 Monkeys", 1), show("Black Clover", 2, 8.5), show("The Further Mis-Adventures of the Time Travellers", 3, 8.8)))
                 watchedMovies.addAll(listOf(movie("The Chaser", 10), movie("Avengers: Doomsday", 11)))
                 watchlistMovies.add(movie("The Chaser", 10).apply { watched = false })
                 favoriteShows.add(show("Black Clover", 2))
                 trendingShows.addAll(watchedShows)
                 trendingMovies.addAll(watchedMovies)
+                trendingShows.forEach { it.watchers = 8800 }
+                trendingMovies.forEach { it.watchers = 3900 }
                 val today = LocalDate.now()
                 calendarShows.add(
                     CalendarEntry(
@@ -173,7 +180,7 @@ class ScreenshotTest {
             MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
                 val store = seededStore()
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    DetailScreen(store, show("12 Monkeys", 1), onBack = {}, onOpen = {})
+                    DetailScreen(store, show("The Further Mis-Adventures of the Time Travellers", 1), onBack = {}, onOpen = {})
                 }
             }
         }
@@ -218,5 +225,62 @@ class ScreenshotTest {
             }
         }
         shot("08-login")
+    }
+
+    @Test
+    fun capture_libraryMovies() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    LibraryScreen(store, onOpen = {}, onSearch = {}, onOpenLists = {}, initialTop = 0)
+                }
+            }
+        }
+        shot("09-library-movies")
+    }
+
+    @Test
+    fun capture_detailLower() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    DetailScreen(store, show("12 Monkeys", 1), onBack = {}, onOpen = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        repeat(4) {
+            rule.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.85f, endY = height * 0.25f, durationMillis = 300)
+            }
+            rule.waitForIdle(); Thread.sleep(250)
+        }
+        shot("10-detail-videos-images")
+    }
+
+    @Test
+    fun capture_loggedOut() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val context = LocalContext.current
+                val store = androidx.compose.runtime.remember {
+                    Store(context).apply { loggedIn = false; profile = null }
+                }
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    LoginScreen(store, onBrowse = {})
+                    BottomPill(
+                        store = store, current = Screen.Search, onTab = {},
+                        modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+        shot("11-logged-out-login")
     }
 }

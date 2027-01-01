@@ -8,8 +8,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -31,9 +30,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -125,6 +125,11 @@ fun TrackItApp() {
         else Screen.Library
     }
     fun tab(next: Screen) {
+        // Login gate: library/profile are never shown empty/fake when logged out.
+        if (!store.loggedIn && (next == Screen.Library || next == Screen.Profile)) {
+            browsing = false
+            return
+        }
         backStack.clear()
         screen = next
     }
@@ -135,7 +140,11 @@ fun TrackItApp() {
     }
 
     if (!store.loggedIn && !browsing) {
-        LoginScreen(store, onBrowse = { browsing = true })
+        LoginScreen(store, onBrowse = {
+            // Explicit skip goes to trending/search only.
+            screen = Screen.Search
+            browsing = true
+        })
         return
     }
 
@@ -153,8 +162,9 @@ fun TrackItApp() {
             AnimatedContent(
                 targetState = screen,
                 transitionSpec = {
-                    (slideInHorizontally { it / 8 } + fadeIn()) togetherWith
-                        (slideOutHorizontally { -it / 8 } + fadeOut())
+                    // Clean full slide, no crossfade ghost-overlap.
+                    slideInHorizontally(tween(300)) { it } togetherWith
+                        slideOutHorizontally(tween(300)) { -it }
                 },
                 label = "screen",
             ) { current ->
@@ -217,7 +227,7 @@ fun TrackItApp() {
                     onTab = { tab(it) },
                     modifier = Modifier.align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(horizontal = if (tablet) 120.dp else 22.dp, vertical = 14.dp),
+                        .padding(horizontal = if (tablet) 120.dp else 18.dp, vertical = 10.dp),
                 )
             }
         }
@@ -243,11 +253,11 @@ fun BottomPill(
     val tabs = listOf(Screen.Home, Screen.Library, Screen.Search, Screen.Profile)
     val selected = tabs.indexOf(current).coerceAtLeast(0)
     Box(
-        modifier.fillMaxWidth().height(76.dp)
+        modifier.fillMaxWidth().height(68.dp)
             .shadow(24.dp, RoundedCornerShape(999.dp))
             .clip(RoundedCornerShape(999.dp))
             .background(Color(0xE6141518))
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp)
     ) {
         // sliding selected pill
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -261,32 +271,49 @@ fun BottomPill(
                 label = "pill",
             )
             Box(
-                Modifier.offset(x = offsetX).width(slot).height(60.dp)
+                Modifier.offset(x = offsetX).width(slot).height(52.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color(0xFF33363B))
             )
             Row(Modifier.fillMaxSize()) {
                 tabs.forEachIndexed { i, tabScreen ->
                     Box(
-                        Modifier.weight(1f).height(60.dp).clip(RoundedCornerShape(999.dp))
+                        Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(999.dp))
                             .clickable { onTab(tabScreen) },
                         contentAlignment = Alignment.Center,
                     ) {
                         when (i) {
-                            0 -> Icon(Icons.Filled.Home, "Home", tint = Color.White, modifier = Modifier.size(29.dp))
-                            1 -> Icon(Icons.Outlined.AccessTime, "Library", tint = Color.White, modifier = Modifier.size(30.dp))
-                            2 -> Icon(Icons.Filled.Search, "Search", tint = Color.White, modifier = Modifier.size(29.dp))
+                            0 -> Icon(Icons.Outlined.Home, "Home", tint = Color.White, modifier = Modifier.size(27.dp))
+                            1 -> Icon(Icons.Outlined.AccessTime, "Library", tint = Color.White, modifier = Modifier.size(28.dp))
+                            2 -> Icon(Icons.Outlined.Search, "Search", tint = Color.White, modifier = Modifier.size(27.dp))
                             else -> {
                                 val avatar = store.profile?.avatar
-                                if (avatar != null) {
-                                    CircleImage(avatar, Modifier.size(38.dp))
-                                } else {
+                                if (store.loggedIn && avatar != null) {
+                                    CircleImage(avatar, Modifier.size(34.dp))
+                                } else if (store.loggedIn) {
                                     Box(
-                                        Modifier.size(38.dp).clip(CircleShape)
-                                            .background(Color(0xFF7C5CFF)),
+                                        Modifier.size(34.dp).clip(CircleShape)
+                                            .background(Color(0xFF3A3D42)),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Text("▶", color = Color.White, fontSize = 16.sp)
+                                        Text(
+                                            store.profile?.name?.firstOrNull()?.uppercase()
+                                                ?: store.profile?.username?.firstOrNull()?.uppercase()
+                                                ?: "?",
+                                            color = Color.White, fontSize = 15.sp,
+                                        )
+                                    }
+                                } else {
+                                    // Logged out: plain person avatar, never a play button.
+                                    Box(
+                                        Modifier.size(34.dp).clip(CircleShape)
+                                            .background(Color(0xFF3A3D42)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Person, "Profile",
+                                            tint = Color.White, modifier = Modifier.size(22.dp),
+                                        )
                                     }
                                 }
                             }

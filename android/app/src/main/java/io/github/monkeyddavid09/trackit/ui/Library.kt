@@ -1,8 +1,7 @@
 package io.github.monkeyddavid09.trackit.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -106,7 +105,7 @@ fun MediaListRow(
             }
             Spacer(Modifier.height(3.dp))
             Text(
-                item.title, color = Color.White, fontSize = 21.sp,
+                item.title, color = Color.White, fontSize = 20.sp,
                 fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             if (item.overview.isNotBlank()) {
@@ -134,12 +133,13 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    item.title, color = Color.White, fontSize = 21.sp,
+                    item.title, color = Color.White, fontSize = 18.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.width(8.dp))
                 if (!item.nextAired.isNullOrBlank()) {
-                    Text("Aired ${fmtDate(item.nextAired)}", color = C.Muted, fontSize = 14.sp)
+                    Text("Aired ${fmtDate(item.nextAired)}", color = C.Muted, fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -189,20 +189,20 @@ fun SortBar(sortLabel: String, onSearch: () -> Unit) {
     ) {
         Row(
             Modifier.clip(RoundedCornerShape(999.dp)).background(C.Pill)
-                .padding(horizontal = 18.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Filled.SwapVert, null, tint = Color.White, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
-            Text(sortLabel, color = Color.White, fontSize = 17.sp)
+            Text(sortLabel, color = Color.White, fontSize = 15.sp, maxLines = 1, softWrap = false)
             Spacer(Modifier.width(8.dp))
             Text("⌄", color = Color.White, fontSize = 16.sp)
         }
         Spacer(Modifier.weight(1f))
         Row(
             Modifier.clip(RoundedCornerShape(999.dp)).background(C.Pill)
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(22.dp),
+                .padding(horizontal = 15.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Filled.FilterList, null, tint = Color.White, modifier = Modifier.size(22.dp))
@@ -240,7 +240,7 @@ fun LibraryScreen(
     val movieTabs = listOf("Watchlist", "Watched", "Calendar", "Dropped")
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        Starfield(Modifier.fillMaxWidth().height(340.dp))
+        Starfield(Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(52.dp))
             // Big top tabs
@@ -251,12 +251,13 @@ fun LibraryScreen(
                 listOf("Movies", "Shows", "Lists").forEachIndexed { i, label ->
                     if (i == 2) Spacer(Modifier.weight(1f))
                     Text(
-                        label, fontSize = 34.sp,
+                        label, fontSize = 31.sp,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1, softWrap = false,
                         color = if (top == i) Color.White else Color(0xFF8E97A8),
                         modifier = Modifier.clickable {
                             if (i == 2) onOpenLists() else top = i
-                        }.padding(end = if (i < 2) 26.dp else 0.dp),
+                        }.padding(end = if (i < 2) 20.dp else 0.dp),
                     )
                 }
             }
@@ -267,8 +268,9 @@ fun LibraryScreen(
             AnimatedContent(
                 targetState = top to if (top == 1) showTab else movieTab,
                 transitionSpec = {
-                    (slideInHorizontally { it / 6 } + fadeIn()) togetherWith
-                        (slideOutHorizontally { -it / 6 } + fadeOut())
+                    // Clean full slide like Cinopsys, no crossfade ghost-overlap.
+                    slideInHorizontally(tween(300)) { it } togetherWith
+                        slideOutHorizontally(tween(300)) { -it }
                 },
                 label = "library",
             ) { (t, tab) ->
@@ -318,7 +320,7 @@ private fun WatchingList(store: Store, onOpen: (MediaItem) -> Unit, onSearch: ()
         .sortedByDescending { it.nextAired ?: it.lastWatchedAt ?: "" }
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(bottom = 116.dp),
     ) {
         item { SortBar("Recently aired", onSearch) }
         item { SectionHeader("In Progress", inProgress.size) }
@@ -344,7 +346,7 @@ private fun SimpleList(
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(bottom = 116.dp),
     ) {
         item { SortBar(sortLabel, onSearch) }
         item {
@@ -394,7 +396,7 @@ private fun CalendarList(store: Store, shows: Boolean, onOpen: (MediaItem) -> Un
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(bottom = 116.dp),
     ) {
         item {
             Row(
@@ -407,21 +409,21 @@ private fun CalendarList(store: Store, shows: Boolean, onOpen: (MediaItem) -> Un
                         Modifier.clip(RoundedCornerShape(999.dp))
                             .background(if (selected) C.Pill else Color(0xFF1A2438))
                             .clickable { upcoming = i == 0 }
-                            .padding(horizontal = 20.dp, vertical = 13.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (selected) {
                             Text("✓ ", color = C.Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
-                        Text(label, color = if (selected) C.Accent else C.Muted, fontSize = 17.sp)
+                        Text(label, color = if (selected) C.Accent else C.Muted, fontSize = 16.sp, maxLines = 1, softWrap = false)
                     }
                     Spacer(Modifier.width(10.dp))
                 }
                 Spacer(Modifier.weight(1f))
                 Row(
                     Modifier.clip(RoundedCornerShape(999.dp)).background(C.Pill)
-                        .padding(horizontal = 18.dp, vertical = 13.dp),
-                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     Icon(Icons.Filled.FilterList, null, tint = Color.White, modifier = Modifier.size(22.dp))
                     Icon(Icons.Filled.ViewList, null, tint = Color.White, modifier = Modifier.size(22.dp))
@@ -455,7 +457,7 @@ private fun CalendarRow(store: Store, e: CalendarEntry, upcoming: Boolean, onCli
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    item.title, color = Color.White, fontSize = 21.sp,
+                    item.title, color = Color.White, fontSize = 20.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )

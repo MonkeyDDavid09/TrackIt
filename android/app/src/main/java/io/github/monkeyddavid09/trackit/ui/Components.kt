@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -173,13 +174,14 @@ fun TraktRating(value: Double, modifier: Modifier = Modifier, fontSize: Int = 15
         Text(
             String.format("%.1f", value), color = C.Muted,
             fontSize = fontSize.sp, fontWeight = FontWeight.Medium,
+            maxLines = 1, softWrap = false,
         )
     }
 }
 
 @Composable
 fun PosterWithBadges(
-    item: MediaItem, width: Int = 92, height: Int = 138,
+    item: MediaItem, width: Int = 84, height: Int = 126,
     userRating: Int = 0, showCheck: Boolean = false, showPlay: Boolean = false,
     showBookmark: Boolean = false, showHeart: Boolean = false,
 ) {
@@ -203,29 +205,45 @@ fun PosterWithBadges(
 fun Starfield(modifier: Modifier = Modifier) {
     val stars = remember {
         val rnd = Random(42)
-        List(46) { Triple(rnd.nextFloat(), rnd.nextFloat(), rnd.nextFloat()) }
+        List(150) { Triple(rnd.nextFloat(), rnd.nextFloat(), rnd.nextFloat()) }
     }
     Box(
         modifier.background(
+            // Long navy-to-black fade over the full screen: no abrupt band edge.
             Brush.verticalGradient(
-                listOf(C.NavyTop, C.NavyMid, Color(0xFF050B16), Color.Black)
+                0f to Color(0xFF0D2142),
+                0.28f to Color(0xFF0A1830),
+                0.45f to Color(0xFF040A17),
+                0.65f to Color(0xFF010204),
+                1f to Color.Black,
             )
         )
     ) {
         Canvas(Modifier.fillMaxSize()) {
             stars.forEach { (x, y, s) ->
                 val cx = x * size.width
-                val cy = y * size.height * 0.85f
-                val r = 1f + s * 2.2f
-                val alpha = (0.25f + s * 0.55f) * (1f - y * 0.7f)
-                drawCircle(Color.White.copy(alpha = alpha * 0.5f), r * 2.2f, Offset(cx, cy))
-                drawCircle(Color.White.copy(alpha = alpha), r * 0.55f, Offset(cx, cy))
+                val cy = y * size.height
+                val fade = (1f - y * 1.5f).coerceAtLeast(0f)
+                if (s > 0.93f) {
+                    // soft bokeh orbs like the reference header
+                    drawCircle(Color(0xFF9DB8DE).copy(alpha = 0.06f * fade), 9f + s * 9f, Offset(cx, cy))
+                    drawCircle(Color.White.copy(alpha = 0.12f * fade), 3.5f + s * 3.5f, Offset(cx, cy))
+                } else {
+                    val r = 1f + s * 2.4f
+                    val alpha = (0.22f + s * 0.6f) * fade
+                    drawCircle(Color.White.copy(alpha = alpha * 0.45f), r * 2.4f, Offset(cx, cy))
+                    drawCircle(Color.White.copy(alpha = alpha), r * 0.55f, Offset(cx, cy))
+                }
             }
-            // a few 4-point sparkles
-            val sparkles = listOf(0.36f to 0.06f, 0.58f to 0.16f, 0.90f to 0.20f, 0.97f to 0.05f, 0.70f to 0.30f)
-            sparkles.forEach { (x, y) ->
+            // 4-point sparkles, varied sizes, denser near the top like reference
+            val sparkles = listOf(
+                Triple(0.36f, 0.045f, 26f), Triple(0.58f, 0.11f, 13f),
+                Triple(0.90f, 0.14f, 30f), Triple(0.98f, 0.04f, 20f),
+                Triple(0.70f, 0.20f, 12f), Triple(0.52f, 0.17f, 17f),
+                Triple(0.12f, 0.22f, 10f), Triple(0.84f, 0.30f, 11f),
+            )
+            sparkles.forEach { (x, y, r) ->
                 val cx = x * size.width; val cy = y * size.height
-                val r = 15f
                 val path = Path().apply {
                     moveTo(cx, cy - r)
                     quadraticBezierTo(cx, cy, cx + r, cy)
@@ -234,7 +252,7 @@ fun Starfield(modifier: Modifier = Modifier) {
                     quadraticBezierTo(cx, cy, cx, cy - r)
                     close()
                 }
-                drawPath(path, Color(0xFF8FA8CC).copy(alpha = 0.35f))
+                drawPath(path, Color(0xFF8FA8CC).copy(alpha = 0.30f))
             }
         }
     }
@@ -282,17 +300,26 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
 
 @Composable
 fun SubTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    // Proper scrollable row: full labels, never truncated; selected scrolls into view.
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    androidx.compose.runtime.LaunchedEffect(selected) {
+        runCatching { listState.animateScrollToItem(selected) }
+    }
+    androidx.compose.foundation.lazy.LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        tabs.forEachIndexed { i, label ->
+        items(tabs.size) { i ->
+            val label = tabs[i]
             Column(
-                Modifier.clickable { onSelect(i) }.padding(horizontal = 10.dp),
+                Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max)
+                    .clickable { onSelect(i) },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    label, fontSize = 17.sp, maxLines = 1,
+                    label, fontSize = 17.sp, maxLines = 1, softWrap = false,
                     color = if (i == selected) Color.White else C.Muted,
                     fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal,
                 )
@@ -302,7 +329,7 @@ fun SubTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
                     spring(stiffness = Spring.StiffnessMediumLow), label = "tabline",
                 )
                 Box(
-                    Modifier.height(3.dp).width((label.length * 9).dp)
+                    Modifier.fillMaxWidth().height(3.dp)
                         .alpha(w).clip(RoundedCornerShape(2.dp)).background(C.Accent)
                 )
             }

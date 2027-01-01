@@ -85,7 +85,7 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
 
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(bottom = 116.dp),
     ) {
         item {
             Spacer(Modifier.height(52.dp))
@@ -145,15 +145,16 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "${index + 1}", color = Color.White, fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold, modifier = Modifier.width(44.dp),
+                        "${index + 1}", color = Color.White, fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.width(36.dp),
                     )
-                    Poster(item.poster, Modifier.size(56.dp, 84.dp), radius = 8)
-                    Spacer(Modifier.width(16.dp))
+                    Poster(item.poster, Modifier.size(52.dp, 78.dp), radius = 8)
+                    Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            item.title, color = Color.White, fontSize = 19.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            item.title, color = Color.White, fontSize = 18.sp,
+                            lineHeight = 22.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             listOfNotNull(item.year?.toString(), if (item.isShow) "Show" else "Movie")
@@ -161,8 +162,9 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
                             color = C.Muted, fontSize = 15.sp,
                         )
                     }
+                    Spacer(Modifier.width(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Search, null, tint = C.Muted, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Search, null, tint = C.Muted, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
                             when {
@@ -171,7 +173,7 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
                                 item.votes >= 1000 -> String.format("%.1fK", item.votes / 1000.0)
                                 else -> "${item.votes}"
                             },
-                            color = C.Muted, fontSize = 15.sp,
+                            color = C.Muted, fontSize = 14.sp, maxLines = 1, softWrap = false,
                         )
                     }
                 }
@@ -231,7 +233,7 @@ fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit) 
         .sortedByDescending { it.lastWatchedAt ?: "" }.take(15)
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(bottom = 116.dp),
     ) {
         item {
             Box(Modifier.fillMaxWidth()) {
@@ -281,19 +283,19 @@ fun ListsScreen(store: Store, onOpenList: (TraktList) -> Unit) {
     var newName by remember { mutableStateOf("") }
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(bottom = 116.dp),
     ) {
         item {
             Box(Modifier.fillMaxWidth()) {
-                Starfield(Modifier.fillMaxWidth().height(260.dp))
+                Starfield(Modifier.fillMaxWidth().height(300.dp))
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     Spacer(Modifier.height(52.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Movies", color = Color(0xFF8E97A8), fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(26.dp))
-                        Text("Shows", color = Color(0xFF8E97A8), fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                        Text("Movies", color = Color(0xFF8E97A8), fontSize = 31.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Spacer(Modifier.width(20.dp))
+                        Text("Shows", color = Color(0xFF8E97A8), fontSize = 31.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         Spacer(Modifier.weight(1f))
-                        Text("Lists", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                        Text("Lists", color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                     Spacer(Modifier.height(20.dp))
                     Row(
@@ -395,7 +397,7 @@ fun ListDetailScreen(store: Store, list: TraktList, onOpen: (MediaItem) -> Unit,
     }
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(bottom = 116.dp),
     ) {
         item {
             Spacer(Modifier.height(52.dp))

@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
@@ -88,6 +90,7 @@ fun DetailScreen(
     var showRate by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
     var imageTab by remember { mutableStateOf(0) }
+    val inLists = remember { mutableStateListOf<Pair<String, Int>>() }
     var toast by remember { mutableStateOf<String?>(null) }
 
     val inWatchlist = (store.watchlistMovies + store.watchlistShows).any { it.key == item.key }
@@ -135,6 +138,14 @@ fun DetailScreen(
                 ))
             }
         }
+        // Lists containing this title; section hides entirely when none/unknown.
+        val listsArr = store.trakt.getArray("/$kind/${item.traktId}/lists?limit=10")
+        inLists.clear()
+        inLists.addAll(listsArr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = o.s("name") ?: return@mapNotNull null
+            name to o.i("item_count")
+        })
         val rel = store.trakt.getArray("/$kind/${item.traktId}/related?extended=full,images&limit=20")
         related.clear()
         related.addAll(rel.mapNotNull { el ->
@@ -239,21 +250,26 @@ fun DetailScreen(
                     .clip(RoundedCornerShape(20.dp)).background(C.Card)
                     .padding(14.dp),
             ) {
-                Poster(item.poster, Modifier.size(104.dp, 156.dp), radius = 10)
-                Spacer(Modifier.width(16.dp))
+                Poster(item.poster, Modifier.size(96.dp, 144.dp), radius = 10)
+                Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             item.genres.joinToString(" • ") { genreLabel(it) },
-                            color = C.Muted, fontSize = 15.sp, modifier = Modifier.weight(1f),
+                            color = C.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f),
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         Text("ⓘ", color = Color.White, fontSize = 20.sp)
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(item.title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
+                    Text(item.title, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold, lineHeight = 31.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // FlowRow: long network names (Netflix) wrap as whole chips,
+                    // never squeezed into vertical letters.
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         item.certification?.let { Chip(it, Color(0xFF2C2C2E), Color.White) }
                         statusLabel(item.status)?.let {
                             Chip(it, Color(0xFF4A2410), Color(0xFFF59E0B))
@@ -298,7 +314,7 @@ fun DetailScreen(
                     Text(String.format("%.1f", item.rating), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (item.votes > 0) {
-                    Text("${item.votes} votes", color = C.Muted, fontSize = 14.sp)
+                    Text("${item.votes} votes", color = C.Muted, fontSize = 13.sp, maxLines = 1, softWrap = false)
                 }
                 if (store.ratingOf(item) > 0) {
                     Row(
@@ -321,16 +337,18 @@ fun DetailScreen(
                 if (item.isShow) {
                     ActionButton(
                         label = if (isWatched) "Watching" else "Start watching",
-                        icon = { Icon(Icons.Filled.PlayArrow, null, tint = C.Accent, modifier = Modifier.size(20.dp)) },
-                        filled = true, modifier = Modifier.weight(1f),
+                        icon = { Icon(Icons.Filled.PlayArrow, null, tint = C.Accent, modifier = Modifier.size(19.dp)) },
+                        filled = true,
+                        modifier = Modifier.weight(if (isWatched) 0.9f else 1.1f),
+                        fontSize = if (isWatched) 16 else 15,
                     ) {
                         val s = item.nextSeason ?: 1; val e = item.nextEpisode ?: 1
                         store.markWatched(item, s, e) { ok -> toast = if (ok) "Marked S${s}E$e watched" else "Could not update Trakt" }
                     }
                     ActionButton(
                         label = "Mark as watched",
-                        icon = { Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(20.dp)) },
-                        filled = false, modifier = Modifier.weight(1.2f),
+                        icon = { Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(19.dp)) },
+                        filled = false, modifier = Modifier.weight(1.25f),
                     ) {
                         store.markWatched(item) { ok -> toast = if (ok) "Marked as watched" else "Could not update Trakt" }
                     }
@@ -438,8 +456,6 @@ fun DetailScreen(
                     "Community ratings", color = Color.White, fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
                 )
-                Text(String.format("%.1f", item.rating), color = C.Muted, fontSize = 16.sp)
-                Spacer(Modifier.width(8.dp))
                 Icon(Icons.Filled.ChevronRight, null, tint = C.Muted)
             }
             Spacer(Modifier.height(24.dp))
@@ -457,15 +473,15 @@ fun DetailScreen(
                 Spacer(Modifier.height(16.dp))
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     items(cast, key = { it.name + it.role }) { person ->
-                        Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.width(88.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             if (person.headshot != null) {
-                                CircleImage(person.headshot, Modifier.size(92.dp))
+                                CircleImage(person.headshot, Modifier.size(84.dp))
                             } else {
                                 Box(
-                                    Modifier.size(92.dp).clip(CircleShape).background(C.Card2),
+                                    Modifier.size(84.dp).clip(CircleShape).background(C.Card2),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -502,8 +518,12 @@ fun DetailScreen(
                     if (remainingMin > 0) {
                         Text(
                             "~${remainingMin / 60}h ${remainingMin % 60}m remaining",
-                            color = C.Muted, fontSize = 15.sp,
+                            color = C.Muted, fontSize = 14.sp, maxLines = 1, softWrap = false,
                         )
+                        Spacer(Modifier.width(12.dp))
+                        Icon(Icons.Filled.ViewList, null, tint = C.Muted, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Icon(Icons.Filled.ArrowDownward, null, tint = C.Muted, modifier = Modifier.size(20.dp))
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -518,7 +538,7 @@ fun DetailScreen(
                             .clickable {
                                 expandedSeason = if (expandedSeason == season.number) null else season.number
                             }
-                            .padding(horizontal = 18.dp, vertical = 20.dp),
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -583,26 +603,33 @@ fun DetailScreen(
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 Spacer(Modifier.height(14.dp))
-                Box(
-                    Modifier.padding(horizontal = 16.dp).fillMaxWidth(0.72f).height(190.dp)
-                        .clip(RoundedCornerShape(14.dp)).clickable {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.trailer)))
-                            }
-                        }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Poster(item.fanart ?: item.poster, Modifier.fillMaxSize(), radius = 14)
-                    Box(
-                        Modifier.align(Alignment.Center).size(62.dp).clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.55f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                    item {
+                        Box(
+                            Modifier.width(272.dp).height(153.dp)
+                                .clip(RoundedCornerShape(14.dp)).clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.trailer)))
+                                    }
+                                }
+                        ) {
+                            Poster(item.fanart ?: item.poster, Modifier.fillMaxSize(), radius = 14)
+                            Box(
+                                Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.55f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(32.dp))
+                            }
+                            Text(
+                                "Trailer", color = Color.White, fontSize = 16.sp,
+                                modifier = Modifier.align(Alignment.BottomStart).padding(14.dp),
+                            )
+                        }
                     }
-                    Text(
-                        "Trailer", color = Color.White, fontSize = 16.sp,
-                        modifier = Modifier.align(Alignment.BottomStart).padding(14.dp),
-                    )
                 }
             }
         }
@@ -613,7 +640,7 @@ fun DetailScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Images  ⌄", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("Images  ⌄", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
                 listOf("Backdrops", "Posters").forEachIndexed { i, label ->
                     val selected = imageTab == i
                     Row(
@@ -621,36 +648,64 @@ fun DetailScreen(
                             .background(if (selected) Color(0xFF2C3444) else Color.Transparent)
                             .border(1.dp, C.Line, RoundedCornerShape(999.dp))
                             .clickable { imageTab = i }
-                            .padding(horizontal = 18.dp, vertical = 11.dp),
+                            .padding(horizontal = 13.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (selected) Text("✓ ", color = C.Accent, fontWeight = FontWeight.Bold)
-                        Text(label, color = if (selected) C.Accent else Color.White, fontSize = 16.sp)
+                        if (selected) Text("✓ ", color = C.Accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(label, color = if (selected) C.Accent else Color.White, fontSize = 14.sp, maxLines = 1, softWrap = false)
                     }
-                    Spacer(Modifier.width(10.dp))
+                    if (i == 0) Spacer(Modifier.width(8.dp))
                 }
             }
             Spacer(Modifier.height(14.dp))
             val img = if (imageTab == 0) item.fanart else item.poster
             if (img != null) {
-                Poster(
-                    img,
-                    Modifier.padding(horizontal = 16.dp)
-                        .fillMaxWidth(if (imageTab == 0) 0.78f else 0.45f)
-                        .height(if (imageTab == 0) 210.dp else 300.dp),
-                    radius = 14,
-                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Poster(
+                            img,
+                            Modifier.width(if (imageTab == 0) 272.dp else 118.dp)
+                                .height(if (imageTab == 0) 153.dp else 177.dp),
+                            radius = 14,
+                        )
+                    }
+                }
             }
-            Spacer(Modifier.height(26.dp))
-            Text(
-                "In lists  ⌄", color = Color.White, fontSize = 22.sp,
-                fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Lists containing this title appear in the Lists tab.",
-                color = C.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp),
-            )
+        }
+        // In lists: only when Trakt actually returns lists for this title.
+        if (inLists.isNotEmpty()) {
+            item {
+                Spacer(Modifier.height(26.dp))
+                Text(
+                    "In lists  ⌄", color = Color.White, fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(inLists, key = { it.first }) { (name, count) ->
+                        Column(
+                            Modifier.width(196.dp).clip(RoundedCornerShape(16.dp))
+                                .background(C.Card).padding(12.dp)
+                        ) {
+                            Poster(item.poster, Modifier.width(92.dp).height(138.dp), radius = 10)
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                name, color = Color.White, fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis, lineHeight = 21.sp,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text("$count items", color = C.Muted, fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -754,29 +809,29 @@ private fun GlassCircle(content: @Composable () -> Unit) {
 private fun Chip(label: String, bg: Color, fg: Color) {
     Box(
         Modifier.clip(RoundedCornerShape(8.dp)).background(bg)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
     ) {
-        Text(label, color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
     }
 }
 
 @Composable
 private fun ActionButton(
     label: String, icon: @Composable () -> Unit, filled: Boolean,
-    modifier: Modifier = Modifier, onClick: () -> Unit,
+    modifier: Modifier = Modifier, fontSize: Int = 16, onClick: () -> Unit,
 ) {
     Row(
-        modifier.height(58.dp).clip(RoundedCornerShape(999.dp))
+        modifier.height(56.dp).clip(RoundedCornerShape(999.dp))
             .background(if (filled) Color(0xFF33415E) else Color.Transparent)
             .border(1.dp, Color(0xFF3A3D42), RoundedCornerShape(999.dp))
             .clickable { onClick() }
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 10.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         icon()
         Spacer(Modifier.width(8.dp))
-        Text(label, color = if (filled) C.Accent else Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(label, color = if (filled) C.Accent else Color.White, fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
     }
 }
 

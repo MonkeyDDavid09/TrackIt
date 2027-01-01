@@ -100,10 +100,10 @@ fun ProfileScreen(
 
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(bottom = 128.dp),
     ) {
         item {
-            Spacer(Modifier.height(52.dp))
+            Spacer(Modifier.height(44.dp))
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -111,8 +111,8 @@ fun ProfileScreen(
                 Spacer(Modifier.weight(1f))
                 Row(
                     Modifier.clip(RoundedCornerShape(999.dp)).background(C.Card)
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(26.dp),
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
                     Icon(Icons.Filled.Share, "Share", tint = Color.White, modifier = Modifier.size(24.dp))
                     Icon(
@@ -121,22 +121,22 @@ fun ProfileScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(10.dp))
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircleImage(profile?.avatar, Modifier.size(96.dp))
+                    CircleImage(profile?.avatar, Modifier.size(88.dp))
                     Spacer(Modifier.weight(1f))
                     Box(
                         Modifier.clip(RoundedCornerShape(999.dp)).background(C.Card2)
-                            .padding(horizontal = 22.dp, vertical = 13.dp)
+                            .padding(horizontal = 20.dp, vertical = 11.dp)
                     ) {
-                        Text("Edit profile", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Edit profile", color = Color.White, fontSize = 15.sp, maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
                 Text(
                     profile?.name?.ifBlank { profile.username } ?: "TrackIt",
-                    color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold,
+                    color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -150,10 +150,22 @@ fun ProfileScreen(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                    Text("${profile?.followers ?: 0} followers", color = C.Muted, fontSize = 16.sp)
-                    Text("${profile?.following ?: 0} following", color = C.Muted, fontSize = 16.sp)
-                    Text("${profile?.friends ?: 0} friends", color = C.Muted, fontSize = 16.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    listOf(
+                        (profile?.followers ?: 0) to "followers",
+                        (profile?.following ?: 0) to "following",
+                        (profile?.friends ?: 0) to "friends",
+                    ).forEach { (count, label) ->
+                        Text(
+                            androidx.compose.ui.text.buildAnnotatedString {
+                                pushStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontWeight = FontWeight.Bold))
+                                append("$count")
+                                pop()
+                                append(" $label")
+                            },
+                            color = C.Muted, fontSize = 15.sp, maxLines = 1, softWrap = false,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -169,19 +181,19 @@ fun ProfileScreen(
                         Text("◎ $it", color = C.Muted, fontSize = 15.sp)
                     }
                 }
-                Spacer(Modifier.height(22.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Spacer(Modifier.height(18.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item { StatCard("Episodes", "%,d".format(episodes)) }
                     item { StatCard("Show time", fmtDuration(showMinutes)) }
                     item { StatCard("Movies", "%,d".format(store.watchedMovies.size)) }
                     item { StatCard("Movie time", fmtDuration(minutesOf(store, "movie"))) }
                     item { StatCard("Shows", "%,d".format(store.watchedShows.size)) }
                 }
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(18.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🔥", fontSize = 34.sp)
+                    Text("🔥", fontSize = 30.sp)
                     Spacer(Modifier.width(12.dp))
-                    Text("${currentStreak(store)}", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                    Text("${currentStreak(store)}", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(8.dp))
                     Column {
                         Text("day", color = C.Muted, fontSize = 15.sp)
@@ -224,7 +236,7 @@ fun ProfileScreen(
                     Text("◷", color = C.Muted, fontSize = 36.sp)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(fmtDuration(weekMinutes), color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                        Text(fmtDuration(weekMinutes), color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
                         Text("This week", color = C.Muted, fontSize = 15.sp)
                     }
                     // mini bars last 7 days
@@ -257,7 +269,7 @@ fun ProfileScreen(
                 Spacer(Modifier.height(22.dp))
                 // SEASON banner
                 Box(
-                    Modifier.fillMaxWidth().height(112.dp).clip(RoundedCornerShape(18.dp))
+                    Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(18.dp))
                         .background(
                             Brush.horizontalGradient(
                                 listOf(Color(0xFF8E2A1E), Color(0xFF8A6D1F), Color(0xFF1E4A7A))
@@ -268,7 +280,7 @@ fun ProfileScreen(
                 ) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("SEASON", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                            Text("SEASON", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
                             Spacer(Modifier.width(12.dp))
                             Box(
                                 Modifier.clip(RoundedCornerShape(999.dp)).background(Color.White)
@@ -283,14 +295,31 @@ fun ProfileScreen(
                             color = Color.White.copy(alpha = 0.9f), fontSize = 16.sp,
                         )
                     }
-                    Text(
-                        "${LocalDate.now().year - 1}",
-                        color = Color.White.copy(alpha = 0.85f), fontSize = 30.sp,
-                        fontWeight = FontWeight.Black,
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    )
+                    Column(modifier = Modifier.align(Alignment.CenterEnd)) {
+                        Text(
+                            "${(LocalDate.now().year - 1) / 100}",
+                            color = Color.White.copy(alpha = 0.85f), fontSize = 22.sp,
+                            fontWeight = FontWeight.Black, lineHeight = 22.sp,
+                        )
+                        Text(
+                            "%02d".format((LocalDate.now().year - 1) % 100),
+                            color = Color.White.copy(alpha = 0.85f), fontSize = 22.sp,
+                            fontWeight = FontWeight.Black, lineHeight = 22.sp,
+                        )
+                    }
                 }
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Box(Modifier.width(22.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(C.Accent))
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF3A3D42)))
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF3A3D42)))
+                }
+                Spacer(Modifier.height(16.dp))
                 Row(
                     Modifier.fillMaxWidth().clickable { onStats() },
                     verticalAlignment = Alignment.CenterVertically,
@@ -349,13 +378,13 @@ fun ProfileScreen(
 @Composable
 private fun StatCard(label: String, value: String) {
     Column(
-        Modifier.width(118.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.width(104.dp).clip(RoundedCornerShape(16.dp))
             .border(1.dp, C.Line, RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 16.dp)
+            .padding(horizontal = 12.dp, vertical = 14.dp)
     ) {
-        Text(label, color = C.Muted, fontSize = 15.sp)
+        Text(label, color = C.Muted, fontSize = 14.sp, maxLines = 1, softWrap = false)
         Spacer(Modifier.height(4.dp))
-        Text(value, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(value, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
     }
 }
 
