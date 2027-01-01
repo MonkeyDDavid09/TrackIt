@@ -226,10 +226,11 @@ fun PosterRail(
 
 @Composable
 fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit, onSeeAll: (String, String) -> Unit = { _, _ -> }) {
-    val upNext = store.watchedShows.filter {
-        it.watchedEps > 0 && it.totalEps > 0 && it.watchedEps < it.totalEps
-    }.take(10)
+    @Suppress("UNUSED_EXPRESSION") store.progressVersion
+    // Same central logic as Library Watching: dropped + caught-up excluded.
+    val upNext = store.inProgressShows().take(10)
     val recent = (store.watchedMovies + store.watchedShows)
+        .filter { !store.isDropped(it) }
         .sortedByDescending { it.lastWatchedAt ?: "" }.take(15)
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
