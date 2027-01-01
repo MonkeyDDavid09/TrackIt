@@ -216,29 +216,35 @@ fun SeeAllScreen(
                 if (sorted.isEmpty()) {
                     EmptyState("Nothing here yet", "Items will appear here once synced from Trakt.")
                 } else if (grid) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 104.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
+                    // 3 columns on phone (Cinopsys rails), more on tablet.
+                    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val cols = if (maxWidth > 600.dp) 5 else 3
+                        val cellW = ((maxWidth.value - 32 - (cols - 1) * 10) / cols).toInt()
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(cols),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
                         gridItems(sorted, key = { it.key }) { item ->
                             Column(Modifier.clickable { onOpen(item) }) {
                                 PosterWithBadges(
-                                    item, width = 104, height = 156,
+                                    item, width = cellW, height = cellW * 3 / 2,
                                     userRating = store.ratingOf(item),
                                     showCheck = item.watched, showHeart = item.favorite,
                                     showBookmark = kind == "watchlist",
+                                    badgeSize = 20,
                                 )
                                 Spacer(Modifier.height(6.dp))
-                                Text(item.title, color = Color.White, fontSize = 12.sp,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+                                Text(item.title, color = Color.White, fontSize = 11.sp,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 14.sp)
                                 Text(
                                     listOfNotNull(item.year?.toString(), if (item.isShow) "Show" else "Movie")
                                         .joinToString(" • "),
                                     color = C.Muted2, fontSize = 11.sp,
                                 )
                             }
+                        }
                         }
                     }
                 } else {

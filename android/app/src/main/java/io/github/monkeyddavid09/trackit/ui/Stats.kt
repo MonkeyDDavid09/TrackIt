@@ -47,9 +47,10 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private fun dateOf(h: HistoryEntry): LocalDate? = runCatching {
+private val dateCache = java.util.concurrent.ConcurrentHashMap<String, LocalDate>()
+private fun dateOf(h: HistoryEntry): LocalDate? = dateCache[h.watchedAt] ?: runCatching {
     OffsetDateTime.parse(h.watchedAt).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate()
-}.getOrNull()
+}.getOrNull()?.also { dateCache[h.watchedAt] = it }
 
 private fun dateTimeOf(h: HistoryEntry) = runCatching {
     OffsetDateTime.parse(h.watchedAt).atZoneSameInstant(ZoneId.systemDefault())
@@ -71,9 +72,9 @@ fun StatsScreen(store: Store, onBack: () -> Unit, onOpen: (MediaItem) -> Unit, o
             else -> store.history
         }
     }
-    val totalMin = filtered.sumOf { it.runtime.toLong() }
-    val movieMin = filtered.filter { it.type == "movie" }.sumOf { it.runtime.toLong() }
-    val showMin = filtered.filter { it.type == "episode" }.sumOf { it.runtime.toLong() }
+    val totalMin = remember(filtered) { filtered.sumOf { it.runtime.toLong() } }
+    val movieMin = remember(filtered) { filtered.filter { it.type == "movie" }.sumOf { it.runtime.toLong() } }
+    val showMin = remember(filtered) { filtered.filter { it.type == "episode" }.sumOf { it.runtime.toLong() } }
 
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
@@ -175,6 +176,8 @@ fun StatsScreen(store: Store, onBack: () -> Unit, onOpen: (MediaItem) -> Unit, o
                     MiniCard("This year", fmtDurationLong(yearMin), "$yearPlays plays", Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(14.dp))
+            }
+            item {
                 // Split donut
                 StatsCard {
                     Text("Watch time split", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -192,6 +195,8 @@ fun StatsScreen(store: Store, onBack: () -> Unit, onOpen: (MediaItem) -> Unit, o
                     }
                 }
                 Spacer(Modifier.height(14.dp))
+            }
+            item {
                 // Lately
                 StatsCard {
                     Text("Lately", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -201,14 +206,24 @@ fun StatsScreen(store: Store, onBack: () -> Unit, onOpen: (MediaItem) -> Unit, o
                     LatelyRow(store, 30)
                 }
                 Spacer(Modifier.height(14.dp))
+            }
+            item {
                 OverTimeCard(store)
                 Spacer(Modifier.height(14.dp))
+            }
+            item {
                 YourDaysCard(store)
                 Spacer(Modifier.height(14.dp))
+            }
+            item {
                 WhenYouWatchCard(store)
                 Spacer(Modifier.height(14.dp))
+            }
+            item {
                 HallOfFameCard(store)
                 Spacer(Modifier.height(14.dp))
+            }
+            item {
                 MarathonsCard(store)
                 Spacer(Modifier.height(14.dp))
             }
@@ -226,12 +241,20 @@ fun StatsScreen(store: Store, onBack: () -> Unit, onOpen: (MediaItem) -> Unit, o
                     Histogram((1..10).map { r -> rated.count { it == r } }, (1..10).map { "$it" })
                 }
                 Spacer(Modifier.height(14.dp))
+            }
+            item {
                 TasteCard(store)
                 Spacer(Modifier.height(14.dp))
+            }
+            item {
                 DecadesCard(store)
                 Spacer(Modifier.height(14.dp))
+            }
+            item {
                 RecentlyWatchedCard(store, onOpen, onSeeAll)
                 Spacer(Modifier.height(14.dp))
+            }
+            item {
                 AtAGlanceCard(store)
             }
         } else {
@@ -379,8 +402,10 @@ private fun LatelyRow(store: Store, days: Int) {
 @Composable
 private fun OverTimeCard(store: Store) {
     var mode by remember { mutableStateOf(1) } // 0 plays 1 watch time
-    val byYear = store.history.groupBy { dateOf(it)?.year ?: 0 }
-        .filterKeys { it > 2000 }.toSortedMap()
+    val byYear = remember(store.history.size) {
+        store.history.groupBy { dateOf(it)?.year ?: 0 }
+            .filterKeys { it > 2000 }.toSortedMap()
+    }
     val years = byYear.keys.toList()
     val points = years.map { y ->
         if (mode == 0) byYear[y]!!.size.toFloat()
@@ -420,7 +445,7 @@ private fun OverTimeCard(store: Store) {
 
 @Composable
 private fun YourDaysCard(store: Store) {
-    val byDay = store.history.groupBy { dateOf(it) }
+    val byDay = remember(store.history.size) { store.history.groupBy { dateOf(it) } }
     StatsCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Your days", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -479,8 +504,10 @@ private fun WhenYouWatchCard(store: Store) {
         Spacer(Modifier.height(16.dp))
         Text("Time of day", color = C.Muted, fontSize = 14.sp)
         Spacer(Modifier.height(12.dp))
-        val byHour = (0..23).map { h ->
-            store.history.count { dateTimeOf(it)?.hour == h }.toFloat()
+        val byHour = remember(store.history.size) {
+            val counts = IntArray(24)
+            store.history.forEach { h -> dateTimeOf(h)?.hour?.let { counts[it]++ } }
+            counts.map { it.toFloat() }
         }
         LineGraph(byHour, Modifier.fillMaxWidth().height(150.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -492,8 +519,10 @@ private fun WhenYouWatchCard(store: Store) {
         Text("Day of week", color = C.Muted, fontSize = 14.sp)
         Spacer(Modifier.height(12.dp))
         val labels = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-        val counts = (1..7).map { dow ->
-            store.history.count { dateOf(it)?.dayOfWeek?.value == dow }
+        val counts = remember(store.history.size) {
+            val c = IntArray(8)
+            store.history.forEach { h -> dateOf(h)?.dayOfWeek?.value?.let { c[it]++ } }
+            (1..7).map { c[it] }
         }
         val max = (counts.maxOrNull() ?: 1).coerceAtLeast(1)
         Row(
@@ -519,7 +548,9 @@ private fun WhenYouWatchCard(store: Store) {
 
 @Composable
 private fun HallOfFameCard(store: Store) {
-    val byDay = store.history.groupBy { dateOf(it) }.filterKeys { it != null }
+    val byDay = remember(store.history.size) {
+        store.history.groupBy { dateOf(it) }.filterKeys { it != null }
+    }
     val biggest = byDay.maxByOrNull { (_, v) -> v.sumOf { it.runtime } }
     val days = byDay.keys.filterNotNull().sorted()
     var bestStreak = 0; var run = 0; var prev: LocalDate? = null
@@ -599,10 +630,12 @@ private fun HallOfFameCard(store: Store) {
 
 @Composable
 private fun MarathonsCard(store: Store) {
-    val marathons = store.history.filter { it.type == "episode" }
-        .groupBy { dateOf(it) to it.traktId }
-        .map { (k, v) -> Triple(k.first, v.first(), v.size) }
-        .sortedByDescending { it.third }.take(5)
+    val marathons = remember(store.history.size) {
+        store.history.filter { it.type == "episode" }
+            .groupBy { dateOf(it) to it.traktId }
+            .map { (k, v) -> Triple(k.first, v.first(), v.size) }
+            .sortedByDescending { it.third }.take(5)
+    }
     StatsCard {
         Text("Longest marathons", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
@@ -632,8 +665,9 @@ private fun MarathonsCard(store: Store) {
 @Composable
 private fun MostPlayedCard(store: Store, onOpen: (MediaItem) -> Unit) {
     var seg by remember { mutableStateOf(1) }
-    val counts = store.history.groupBy { it.type to it.traktId }
-        .mapValues { it.value.size }
+    val counts = remember(store.history.size) {
+        store.history.groupBy { it.type to it.traktId }.mapValues { it.value.size }
+    }
     val items = (if (seg == 0) store.watchedMovies else store.watchedShows)
         .sortedByDescending { counts[(if (it.isShow) "episode" else "movie") to it.traktId] ?: it.plays }
         .take(12)
@@ -815,8 +849,10 @@ private fun GenreBars(genres: List<Pair<String, Int>>) {
 
 @Composable
 private fun DecadesCard(store: Store) {
-    val decades = (store.watchedMovies + store.watchedShows)
-        .mapNotNull { it.year }.groupBy { it / 10 * 10 }.toSortedMap()
+    val decades = remember(store.watchedMovies.size, store.watchedShows.size) {
+        (store.watchedMovies + store.watchedShows)
+            .mapNotNull { it.year }.groupBy { it / 10 * 10 }.toSortedMap()
+    }
     StatsCard {
         Text("Through the decades", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(18.dp))

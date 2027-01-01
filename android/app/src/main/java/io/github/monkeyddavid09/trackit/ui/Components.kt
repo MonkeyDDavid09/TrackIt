@@ -109,10 +109,10 @@ fun CircleImage(url: String?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun RatingBadge(rating: Int, modifier: Modifier = Modifier) {
+fun RatingBadge(rating: Int, modifier: Modifier = Modifier, size: Int = 24) {
     if (rating <= 0) return
     Box(
-        modifier.size(24.dp).clip(CircleShape).background(C.BlueBadge),
+        modifier.size(size.dp).clip(CircleShape).background(C.BlueBadge),
         contentAlignment = Alignment.Center,
     ) {
         Text("$rating", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -120,19 +120,19 @@ fun RatingBadge(rating: Int, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun CheckBadge(modifier: Modifier = Modifier) {
+fun CheckBadge(modifier: Modifier = Modifier, size: Int = 24) {
     Box(
-        modifier.size(24.dp).clip(CircleShape).background(C.Green),
+        modifier.size(size.dp).clip(CircleShape).background(C.Green),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+        Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size((size * 0.62).toInt().dp))
     }
 }
 
 @Composable
-fun HeartBadge(modifier: Modifier = Modifier) {
+fun HeartBadge(modifier: Modifier = Modifier, size: Int = 24) {
     Box(
-        modifier.size(24.dp).clip(CircleShape).background(Color(0xFFE5484D)),
+        modifier.size(size.dp).clip(CircleShape).background(Color(0xFFE5484D)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(Icons.Filled.Favorite, null, tint = Color.White, modifier = Modifier.size(13.dp))
@@ -150,9 +150,9 @@ fun PlayBadge(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun BookmarkBadge(modifier: Modifier = Modifier) {
+fun BookmarkBadge(modifier: Modifier = Modifier, size: Int = 24) {
     Box(
-        modifier.size(24.dp).clip(CircleShape).background(Color(0xFFFFA726)),
+        modifier.size(size.dp).clip(CircleShape).background(Color(0xFFFFA726)),
         contentAlignment = Alignment.Center,
     ) {
         Icon(Icons.Filled.Bookmark, null, tint = Color.White, modifier = Modifier.size(13.dp))
@@ -183,7 +183,7 @@ fun TraktRating(value: Double, modifier: Modifier = Modifier, fontSize: Int = 13
 fun PosterWithBadges(
     item: MediaItem, width: Int = 84, height: Int = 126,
     userRating: Int = 0, showCheck: Boolean = false, showPlay: Boolean = false,
-    showBookmark: Boolean = false, showHeart: Boolean = false,
+    showBookmark: Boolean = false, showHeart: Boolean = false, badgeSize: Int = 24,
 ) {
     Box(Modifier.size(width.dp, height.dp)) {
         Poster(item.poster ?: item.thumb ?: item.fanart, Modifier.fillMaxSize(), radius = 10)
@@ -191,11 +191,11 @@ fun PosterWithBadges(
             Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp),
             horizontalArrangement = Arrangement.spacedBy((-6).dp),
         ) {
-            if (userRating > 0) RatingBadge(userRating)
-            if (showCheck) CheckBadge()
-            if (showHeart) HeartBadge()
+            if (userRating > 0) RatingBadge(userRating, size = badgeSize)
+            if (showCheck) CheckBadge(size = badgeSize)
+            if (showHeart) HeartBadge(size = badgeSize)
             if (showPlay) PlayBadge()
-            if (showBookmark) BookmarkBadge()
+            if (showBookmark) BookmarkBadge(size = badgeSize)
         }
     }
 }
@@ -352,26 +352,38 @@ fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
 fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modifier, highlightMax: Boolean = true) {
     val max = (values.maxOrNull() ?: 1).coerceAtLeast(1)
     val maxIdx = values.indexOf(values.maxOrNull() ?: 0)
-    Row(
-        modifier.fillMaxWidth().height(150.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.Bottom,
-    ) {
+    // Fixed slots (count 16dp / bar area 96dp / label 18dp) and equal-weight
+    // columns: every bar sits on the same baseline, widths/gaps symmetrical.
+    Row(modifier.fillMaxWidth().height(158.dp)) {
         values.forEachIndexed { i, v ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (v > 0) Text("$v", color = C.Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(4.dp))
-                val frac by animateFloatAsState(v.toFloat() / max, tween(700), label = "hist$i")
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Box(
-                    Modifier.width(30.dp).height((4 + 92 * frac).dp)
-                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
-                        .background(
-                            if (highlightMax && i == maxIdx) Color(0xFFD6E4F7)
-                            else Color(0xFF3A3D42)
+                    Modifier.fillMaxWidth().height(116.dp),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.height(16.dp), contentAlignment = Alignment.BottomCenter) {
+                            if (v > 0) Text("$v", color = C.Muted, fontSize = 11.sp, maxLines = 1)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            Modifier.width(20.dp)
+                                .height((4 + 92 * v / max).dp)
+                            .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
+                            .background(
+                                if (highlightMax && i == maxIdx) Color(0xFFD6E4F7)
+                                else Color(0xFF3A3D42)
+                            )
                         )
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(labels.getOrElse(i) { "" }, color = C.Muted, fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Box(Modifier.height(18.dp), contentAlignment = Alignment.TopCenter) {
+                    Text(labels.getOrElse(i) { "" }, color = C.Muted, fontSize = 12.sp, maxLines = 1)
+                }
             }
         }
     }

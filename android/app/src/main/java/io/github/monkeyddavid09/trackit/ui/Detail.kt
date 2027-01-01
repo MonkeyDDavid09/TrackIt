@@ -112,6 +112,7 @@ fun DetailScreen(
             fresh.seasonProgress = item.seasonProgress
             fresh.nextSeason = item.nextSeason; fresh.nextEpisode = item.nextEpisode
             fresh.nextTitle = item.nextTitle; fresh.nextAired = item.nextAired
+            fresh.completedEps = item.completedEps; fresh.progressLoaded = item.progressLoaded
             fresh.favorite = isFavorite
             item = fresh
         }
@@ -153,6 +154,8 @@ fun DetailScreen(
             (el as? JsonObject)?.let { parseMedia(item.type, it) }
         })
         if (item.isShow) {
+            // Exact watched-episode flags + season progress (cached in Store).
+            store.fetchProgress(item)
             val sArr = store.trakt.getArray(
                 "/shows/${item.traktId}/seasons?extended=full,episodes,images"
             )
@@ -168,6 +171,7 @@ fun DetailScreen(
                         rating = e.d("rating"), firstAired = e.s("first_aired"),
                         runtime = e.i("runtime"),
                         thumb = parseImages(e, "screenshot"),
+                        watched = "${e.i("season")}:${e.i("number")}" in item.completedEps,
                         traktId = e.o("ids").l("trakt"),
                     )
                 }
@@ -560,8 +564,10 @@ fun DetailScreen(
                 Spacer(Modifier.height(14.dp))
             }
             items(seasons, key = { it.number }) { season ->
+                @Suppress("UNUSED_EXPRESSION") store.progressVersion
                 val progress = item.seasonProgress[season.number]
-                val watchedCount = progress?.first ?: 0
+                val watchedCount = progress?.first
+                    ?: item.completedEps.count { it.substringBefore(":").toIntOrNull() == season.number }
                 val total = progress?.second?.takeIf { it > 0 } ?: season.airedEpisodes
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
                     Row(
@@ -594,7 +600,10 @@ fun DetailScreen(
                         Column(Modifier.padding(top = 6.dp)) {
                             season.episodes.sortedBy { it.number }.forEach { ep ->
                                 EpisodeRow(store, item, ep) { ok ->
-                                    toast = if (ok) "Marked S${ep.season}E${ep.number} watched" else "Could not update Trakt"
+                                    toast = if (ok) {
+                                        if (ep.watched) "Marked S${ep.season}E${ep.number} watched"
+                                        else "Removed S${ep.season}E${ep.number} from watched"
+                                    } else "Could not update Trakt"
                                 }
                             }
                         }
@@ -881,36 +890,57 @@ private fun CircleAction(label: String, onClick: () -> Unit = {}, icon: @Composa
 }
 
 @Composable
-private fun EpisodeRow(store: Store, show: MediaItem, ep: EpisodeItem, onDone: (Boolean) -> Unit) {
+fun EpisodeRow(store: Store, show: MediaItem, ep: EpisodeItem, onDone: (Boolean) -> Unit) {
+    var watched by androidx.compose.runtime.remember(ep.season, ep.number, ep.watched) {
+        androidx.compose.runtime.mutableStateOf(ep.watched)
+    }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF101114))
-            .padding(12.dp),
+            .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Poster(ep.thumb ?: show.fanart, Modifier.size(96.dp, 56.dp), radius = 8)
-        Spacer(Modifier.width(12.dp))
+        Poster(ep.thumb ?: show.fanart, Modifier.size(84.dp, 48.dp), radius = 8)
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 "S%02dE%02d  %s".format(ep.season, ep.number, ep.title),
-                color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
+            Spacer(Modifier.height(2.dp))
             Text(
                 listOfNotNull(
                     ep.firstAired?.let { fmtDate(it) },
                     if (ep.runtime > 0) "${ep.runtime} min" else null,
                 ).joinToString(" • "),
-                color = C.Muted, fontSize = 12.sp,
+                color = C.Muted, fontSize = 11.sp, maxLines = 1, softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        TraktRating(ep.rating, fontSize = 12)
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(6.dp))
+        TraktRating(ep.rating, fontSize = 11)
+        Spacer(Modifier.width(8.dp))
+        // Watched = filled green check (Cinopsys); unwatched = outline circle.
         Box(
-            Modifier.size(38.dp).clip(CircleShape).border(1.dp, C.Line, CircleShape)
-                .clickable { store.markWatched(show, ep.season, ep.number, onDone) },
+            Modifier.size(34.dp).clip(CircleShape)
+                .background(if (watched) C.Green else Color.Transparent)
+                .border(1.dp, if (watched) C.Green else C.Line, CircleShape)
+                .clickable {
+                    val target = !watched
+                    watched = target; ep.watched = target
+                    store.toggleEpisode(show, ep.season, ep.number, target) { ok ->
+                        if (!ok) { watched = !target; ep.watched = !target }
+                        onDone(ok)
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Filled.Check, "Mark episode watched", tint = C.Muted, modifier = Modifier.size(20.dp))
+            Icon(
+                Icons.Filled.Check,
+                if (watched) "Watched — tap to remove" else "Mark episode watched",
+                tint = if (watched) Color.White else C.Muted,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
     Spacer(Modifier.height(6.dp))

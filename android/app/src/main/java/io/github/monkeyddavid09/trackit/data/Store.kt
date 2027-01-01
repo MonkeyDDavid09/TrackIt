@@ -51,6 +51,7 @@ class Store(context: Context) {
     private val ratings = mutableMapOf<String, Int>()
     val ratingsCount: Int get() = ratings.size
     var ratingsVersion by mutableStateOf(0)
+    var progressVersion by mutableStateOf(0)
 
     // settings (persisted)
     var defaultTab by mutableStateOf(prefs.getString("default_tab", "library") ?: "library")
@@ -299,16 +300,11 @@ class Store(context: Context) {
                     parseMedia("show", m).apply {
                         watched = true; plays = o.i("plays")
                         lastWatchedAt = o.s("last_watched_at"); lastUpdatedAt = o.s("last_updated_at")
-                        var w = 0; val prog = mutableMapOf<Int, Pair<Int, Int>>()
-                        o.arr("seasons").forEach { sEl ->
-                            val so = sEl as? JsonObject ?: return@forEach
-                            val eps = so.arr("episodes").size
-                            prog[so.i("number")] = eps to eps
-                            if (so.i("number") > 0) w += eps
-                        }
-                        watchedEps = w
+                        // NOTE: /sync/watched/shows returns NO seasons array
+                        // (verified live alpha4); plays = episode play count.
+                        // Seed from plays, progress endpoint gives exact counts.
                         totalEps = airedEpisodes
-                        seasonProgress = prog
+                        watchedEps = if (totalEps > 0) minOf(plays, totalEps) else plays
                         applyRating(this)
                     }
                 }.sortedByDescending { it.lastWatchedAt ?: "" })
@@ -371,34 +367,63 @@ class Store(context: Context) {
     }
 
     private suspend fun loadCalendar(force: Boolean) {
+        // Trakt caps a calendar window (~44 days live-verified): alpha3 asked
+        // for today-90 + 180 days and only got the past, so Upcoming was
+        // empty. Fetch -30d..+90d in 30-day chunks and merge/dedupe.
+        // (/calendars/my/watchlist 404s on current API — verified live;
+        // my/shows + my/movies are the available sources.)
         val today = LocalDate.now()
         val fmt = DateTimeFormatter.ISO_LOCAL_DATE
-        val startPast = today.minusDays(90).format(fmt)
-        val shows = cachedArray("/calendars/my/shows/$startPast/180?extended=full,images", force)
+        val starts = listOf(-30L, 0L, 30L, 60L).map { today.plusDays(it) }
+
+        val showEntries = mutableListOf<CalendarEntry>()
+        val seenShows = mutableSetOf<String>()
+        for (start in starts) {
+            val arr = cachedArray(
+                "/calendars/my/shows/${start.format(fmt)}/30?extended=full,images", force,
+            )
+            arr.forEach { el ->
+                val o = el as? JsonObject ?: return@forEach
+                val show = o.o("show") ?: return@forEach
+                val ep = o.o("episode")
+                val item = parseMedia("show", show).also { applyRating(it) }
+                val key = "${item.traktId}:${ep.i("season")}:${ep.i("number")}:${o.s("first_aired")}"
+                if (!seenShows.add(key)) return@forEach
+                val localDate = runCatching {
+                    java.time.OffsetDateTime.parse(o.s("first_aired"))
+                        .atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDate()
+                }.getOrNull()
+                showEntries.add(CalendarEntry(
+                    date = localDate?.toString() ?: (o.s("first_aired") ?: "").take(10),
+                    type = "show", item = item,
+                    season = ep.i("season"), episode = ep.i("number"),
+                    episodeTitle = ep.s("title"), firstAired = o.s("first_aired"),
+                ))
+            }
+        }
         calendarShows.clear()
-        calendarShows.addAll(shows.mapNotNull { el ->
-            val o = el as? JsonObject ?: return@mapNotNull null
-            val show = o.o("show") ?: return@mapNotNull null
-            val ep = o.o("episode")
-            CalendarEntry(
-                date = (o.s("first_aired") ?: "").take(10),
-                type = "show",
-                item = parseMedia("show", show).also { applyRating(it) },
-                season = ep.i("season"), episode = ep.i("number"),
-                episodeTitle = ep.s("title"), firstAired = o.s("first_aired"),
+        calendarShows.addAll(showEntries.sortedBy { it.firstAired ?: "" })
+
+        val movieEntries = mutableListOf<CalendarEntry>()
+        val seenMovies = mutableSetOf<String>()
+        for (start in starts) {
+            val arr = cachedArray(
+                "/calendars/my/movies/${start.format(fmt)}/30?extended=full,images", force,
             )
-        }.sortedBy { it.firstAired ?: "" })
-        val movies = cachedArray("/calendars/my/movies/$startPast/180?extended=full,images", force)
+            arr.forEach { el ->
+                val o = el as? JsonObject ?: return@forEach
+                val movie = o.o("movie") ?: return@forEach
+                val item = parseMedia("movie", movie).also { applyRating(it) }
+                val key = "${item.traktId}:${o.s("released")}"
+                if (!seenMovies.add(key)) return@forEach
+                movieEntries.add(CalendarEntry(
+                    date = o.s("released") ?: "", type = "movie", item = item,
+                    firstAired = o.s("released"),
+                ))
+            }
+        }
         calendarMovies.clear()
-        calendarMovies.addAll(movies.mapNotNull { el ->
-            val o = el as? JsonObject ?: return@mapNotNull null
-            val movie = o.o("movie") ?: return@mapNotNull null
-            CalendarEntry(
-                date = o.s("released") ?: "", type = "movie",
-                item = parseMedia("movie", movie).also { applyRating(it) },
-                firstAired = o.s("released"),
-            )
-        }.sortedBy { it.date })
+        calendarMovies.addAll(movieEntries.sortedBy { it.date })
     }
 
     private suspend fun loadHistory(force: Boolean) {
@@ -481,34 +506,124 @@ class Store(context: Context) {
         }
     }
 
-    /** Next-episode progress for in-progress shows. */
-    private suspend fun loadProgress() {
-        val inProgress = watchedShows.filter {
-            it.totalEps > 0 && it.watchedEps in 1 until it.totalEps
-        }.take(30)
-        inProgress.map { show ->
-            scope.async {
-                val obj = trakt.getObject("/shows/${show.traktId}/progress/watched?extended=full")
-                    ?: return@async
-                val next = obj.o("next_episode")
-                if (next != null) {
-                    show.nextSeason = next.i("season")
-                    show.nextEpisode = next.i("number")
-                    show.nextTitle = next.s("title")
-                    show.nextAired = next.s("first_aired")
-                }
-                val aired = obj.i("aired"); val completed = obj.i("completed")
-                if (aired > 0) { show.totalEps = aired; show.watchedEps = completed }
-                val prog = mutableMapOf<Int, Pair<Int, Int>>()
-                obj.arr("seasons").forEach { sEl ->
-                    val so = sEl as? JsonObject ?: return@forEach
-                    prog[so.i("number")] = so.i("completed") to so.i("aired")
-                }
-                if (prog.isNotEmpty()) show.seasonProgress = prog
+    /**
+     * Fetch (Room-cached 6h) /shows/{id}/progress/watched and apply exact
+     * completed/aired, next episode, per-season progress and the completed
+     * episode set to [show] and any matching library copy.
+     */
+    suspend fun fetchProgress(show: MediaItem, force: Boolean = false): Boolean {
+        if (!show.isShow) return false
+        val obj = cachedGet("/shows/${show.traktId}/progress/watched?extended=full", force)
+            as? JsonObject ?: return false
+        val next = obj.o("next_episode")
+        val aired = obj.i("aired"); val completed = obj.i("completed")
+        val prog = mutableMapOf<Int, Pair<Int, Int>>()
+        val done = mutableSetOf<String>()
+        obj.arr("seasons").forEach { sEl ->
+            val so = sEl as? JsonObject ?: return@forEach
+            val sn = so.i("number")
+            prog[sn] = so.i("completed") to so.i("aired")
+            so.arr("episodes").forEach { eEl ->
+                val eo = eEl as? JsonObject ?: return@forEach
+                val isDone = eo.get("completed")?.takeIf { !it.isJsonNull }
+                    ?.let { runCatching { it.asBoolean }.getOrNull() } ?: false
+                if (isDone) done.add("$sn:${eo.i("number")}")
             }
-        }.awaitAll()
+        }
+        val targets = (listOf(show) + watchedShows.filter { it.key == show.key }).distinct()
+        targets.forEach { t ->
+            if (aired > 0) { t.totalEps = aired; t.watchedEps = completed }
+            t.nextSeason = next?.i("season")?.takeIf { it >= 0 }
+            t.nextEpisode = next?.i("number")?.takeIf { it > 0 }
+            t.nextTitle = next?.s("title")
+            t.nextAired = next?.s("first_aired")
+            if (prog.isNotEmpty()) t.seasonProgress = prog
+            t.completedEps = done
+            t.progressLoaded = true
+        }
+        progressVersion++
+        return true
+    }
+
+    /**
+     * Next-episode progress for Watching candidates: not dropped, started,
+     * and either behind on aired episodes or a returning show (caught-up
+     * shows still have a next episode, e.g. Harry Potter / Apothecary).
+     */
+    private suspend fun loadProgress() {
+        val droppedKeys = droppedShows.map { it.key }.toSet()
+        val candidates = watchedShows.filter { show ->
+            show.key !in droppedKeys && show.plays > 0 && (
+                show.totalEps == 0 || show.watchedEps < show.totalEps ||
+                    show.status in setOf("returning series", "in production", "planned")
+                )
+        }.sortedByDescending { it.lastWatchedAt ?: "" }.take(80)
+        candidates.chunked(8).forEach { batch ->
+            batch.map { show -> scope.async { fetchProgress(show) } }.awaitAll()
+        }
         // trigger recomposition of lists
         val copy = watchedShows.toList(); watchedShows.clear(); watchedShows.addAll(copy)
+        progressVersion++
+    }
+
+    /**
+     * Toggle one episode watched/unwatched: optimistic local update, Trakt
+     * history add/remove, then exact progress refresh. No full reload.
+     */
+    fun toggleEpisode(item: MediaItem, season: Int, episode: Int, watched: Boolean, done: (Boolean) -> Unit = {}) {
+        scope.launch {
+            val key = "$season:$episode"
+            val targets = (listOf(item) + watchedShows.filter { it.key == item.key }).distinct()
+            targets.forEach { t ->
+                t.completedEps = if (watched) t.completedEps + key else t.completedEps - key
+                t.watchedEps = (t.watchedEps + if (watched) 1 else -1).coerceAtLeast(0)
+                val sp = t.seasonProgress.toMutableMap()
+                sp[season]?.let { (c, a) ->
+                    sp[season] = (c + if (watched) 1 else -1).coerceAtLeast(0) to a
+                }
+                t.seasonProgress = sp
+                t.plays = (t.plays + if (watched) 1 else -1).coerceAtLeast(0)
+            }
+            progressVersion++
+            val entry = idsJson(item).apply {
+                add("seasons", JsonArray().apply {
+                    add(JsonObject().apply {
+                        addProperty("number", season)
+                        add("episodes", JsonArray().apply {
+                            add(JsonObject().apply { addProperty("number", episode) })
+                        })
+                    })
+                })
+            }
+            val body = JsonObject().apply {
+                add("shows", JsonArray().apply { add(entry) })
+            }
+            val res = trakt.post(if (watched) "/sync/history" else "/sync/history/remove", body)
+            val ok = res.code in 200..299
+            if (ok) {
+                // keep history/totals in step without a full resync
+                if (watched) {
+                    history.add(0, HistoryEntry(
+                        watchedAt = java.time.OffsetDateTime.now().toString(),
+                        type = "episode", traktId = item.traktId, title = item.title,
+                        year = item.year, poster = item.poster, thumb = item.fanart,
+                        season = season, episode = episode,
+                        runtime = item.runtime, genres = item.genres,
+                    ))
+                } else {
+                    val idx = history.indexOfFirst {
+                        it.traktId == item.traktId && it.season == season && it.episode == episode
+                    }
+                    if (idx >= 0) history.removeAt(idx)
+                }
+            }
+            // Exact next-episode/counts from Trakt either way (also reverts
+            // the optimistic change if the write failed).
+            fetchProgress(item, force = true)
+            val copy = watchedShows.toList(); watchedShows.clear(); watchedShows.addAll(copy)
+            progressVersion++
+            done(ok)
+        }
     }
 
     // ---------- writes ----------
@@ -517,6 +632,10 @@ class Store(context: Context) {
     }
 
     fun markWatched(item: MediaItem, season: Int? = null, episode: Int? = null, done: (Boolean) -> Unit = {}) {
+        if (item.isShow && season != null && episode != null) {
+            toggleEpisode(item, season, episode, watched = true, done = done)
+            return
+        }
         scope.launch {
             val entry = idsJson(item)
             if (item.isShow && season != null && episode != null) {

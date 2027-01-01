@@ -139,7 +139,14 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
                 )
                 Spacer(Modifier.width(8.dp))
                 if (!item.nextAired.isNullOrBlank()) {
-                    Text("Aired ${fmtDate(item.nextAired)}", color = C.Muted, fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    val future = runCatching {
+                        java.time.OffsetDateTime.parse(item.nextAired)
+                            .isAfter(java.time.OffsetDateTime.now())
+                    }.getOrDefault(false)
+                    Text(
+                        if (future) "Airs ${fmtDate(item.nextAired)}" else "Aired ${fmtDate(item.nextAired)}",
+                        color = C.Muted, fontSize = 11.sp, maxLines = 1, softWrap = false,
+                    )
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -231,10 +238,10 @@ fun EmptyState(title: String, subtitle: String) {
 @Composable
 fun LibraryScreen(
     store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit,
-    onOpenLists: () -> Unit, initialTop: Int = 1,
+    onOpenLists: () -> Unit, initialTop: Int = 1, initialShowTab: Int = 0,
 ) {
     var top by remember { mutableStateOf(initialTop) } // 0 Movies 1 Shows 2 Lists
-    var showTab by remember { mutableStateOf(0) }
+    var showTab by remember { mutableStateOf(initialShowTab) }
     var movieTab by remember { mutableStateOf(0) }
     val showTabs = listOf("Watching", "Watchlist", "Watched", "Calendar", "Dropped")
     val movieTabs = listOf("Watchlist", "Watched", "Calendar", "Dropped")
@@ -314,10 +321,18 @@ fun LibraryScreen(
 
 @Composable
 private fun WatchingList(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit) {
-    val inProgress = store.watchedShows.filter {
-        it.watchedEps > 0 && (it.totalEps == 0 || it.watchedEps < it.totalEps)
-    }.filter { !store.hideCaughtUp || it.watchedEps < it.totalEps }
-        .sortedByDescending { it.nextAired ?: it.lastWatchedAt ?: "" }
+    // Recompose when progress lands; exclude dropped, include caught-up
+    // returning shows (they have a next episode still to air).
+    @Suppress("UNUSED_EXPRESSION") store.progressVersion
+    val droppedKeys = store.droppedShows.map { it.key }.toSet()
+    val inProgress = store.watchedShows.filter { show ->
+        show.key !in droppedKeys && show.watchedEps > 0 && (
+            show.totalEps == 0 || show.watchedEps < show.totalEps ||
+                show.nextEpisode != null ||
+                show.status in setOf("returning series", "in production", "planned")
+            )
+    }.filter { !store.hideCaughtUp || it.totalEps == 0 || it.watchedEps < it.totalEps }
+        .sortedByDescending { it.lastWatchedAt ?: "" }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 116.dp),

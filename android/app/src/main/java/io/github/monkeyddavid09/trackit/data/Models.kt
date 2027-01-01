@@ -46,6 +46,8 @@ data class MediaItem(
     var nextTitle: String? = null,
     var nextAired: String? = null,
     var seasonProgress: Map<Int, Pair<Int, Int>> = emptyMap(),
+    var completedEps: Set<String> = emptySet(), // "season:episode" from progress endpoint
+    var progressLoaded: Boolean = false,
 ) {
     val key get() = "$type:$traktId"
     val isShow get() = type == "show"

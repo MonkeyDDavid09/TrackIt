@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -109,16 +110,9 @@ fun ProfileScreen(
     val tabs = listOf("Statistics", "Achievements", "Ratings", "Watch History", "Watched", "Watchlist", "Favourites")
     val episodes = store.history.count { it.type == "episode" }
     val showMinutes = minutesOf(store, "episode")
-    val weekMinutes = store.history.filter {
-        runCatching {
-            OffsetDateTime.parse(it.watchedAt).atZoneSameInstant(ZoneId.systemDefault())
-                .toLocalDate().isAfter(LocalDate.now().minusDays(7))
-        }.getOrDefault(false)
-    }.sumOf { it.runtime.toLong() }
-
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
-        contentPadding = PaddingValues(bottom = 128.dp),
+        contentPadding = PaddingValues(bottom = 148.dp),
     ) {
         item {
             Spacer(Modifier.height(44.dp))
@@ -201,149 +195,11 @@ fun ProfileScreen(
                 }
                 Spacer(Modifier.height(18.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { StatCard("Episodes", "%,d".format(episodes)) }
-                    item { StatCard("Show time", fmtDuration(showMinutes)) }
-                    item { StatCard("Movies", "%,d".format(store.watchedMovies.size)) }
-                    item { StatCard("Movie time", fmtDuration(minutesOf(store, "movie"))) }
-                    item { StatCard("Shows", "%,d".format(store.watchedShows.size)) }
-                }
-                Spacer(Modifier.height(18.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🔥", fontSize = 24.sp)
-                    Spacer(Modifier.width(12.dp))
-                    Text("${currentStreak(store)}", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text("day", color = C.Muted, fontSize = 13.sp)
-                        Text("streak", color = C.Muted, fontSize = 13.sp)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    // week dots
-                    val days = store.history.mapNotNull {
-                        runCatching {
-                            OffsetDateTime.parse(it.watchedAt)
-                                .atZoneSameInstant(ZoneId.systemDefault()).toLocalDate()
-                        }.getOrNull()
-                    }.toSet()
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        (6 downTo 0).forEach { back ->
-                            val day = LocalDate.now().minusDays(back.toLong())
-                            Box(
-                                Modifier.size(width = 13.dp, height = 30.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(
-                                        when {
-                                            day == LocalDate.now() -> C.Accent
-                                            day in days -> Color(0xFF8E97A8)
-                                            else -> Color(0xFF2A2C30)
-                                        }
-                                    )
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Text("›", color = C.Muted, fontSize = 18.sp)
-                }
-                Spacer(Modifier.height(18.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(C.Line))
-                Spacer(Modifier.height(18.dp))
-                Row(
-                    Modifier.fillMaxWidth().clickable { onStats() },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("◷", color = C.Muted, fontSize = 29.sp)
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(fmtDuration(weekMinutes), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                        Text("This week", color = C.Muted, fontSize = 13.sp)
-                    }
-                    // mini bars last 7 days
-                    val perDay = (6 downTo 0).map { back ->
-                        val day = LocalDate.now().minusDays(back.toLong())
-                        store.history.filter {
-                            runCatching {
-                                OffsetDateTime.parse(it.watchedAt)
-                                    .atZoneSameInstant(ZoneId.systemDefault()).toLocalDate() == day
-                            }.getOrDefault(false)
-                        }.sumOf { it.runtime }
-                    }
-                    val maxDay = (perDay.maxOrNull() ?: 1).coerceAtLeast(1)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        perDay.forEach { v ->
-                            Box(
-                                Modifier.width(7.dp)
-                                    .height((8 + 40 * v / maxDay).dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(if (v == maxDay) C.Accent else Color(0xFF5A6272))
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text("›", color = C.Muted, fontSize = 18.sp)
-                }
-                Spacer(Modifier.height(22.dp))
-                // SEASON banner
-                Box(
-                    Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(18.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color(0xFF8E2A1E), Color(0xFF8A6D1F), Color(0xFF1E4A7A))
-                            )
-                        )
-                        .clickable { onYearReview() }
-                        .padding(20.dp)
-                ) {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("SEASON", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black)
-                            Spacer(Modifier.width(12.dp))
-                            Box(
-                                Modifier.clip(RoundedCornerShape(999.dp)).background(Color.White)
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
-                            ) {
-                                Text("✦ NEW", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Your ${LocalDate.now().year - 1} in movies and TV",
-                            color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp,
-                        )
-                    }
-                    Column(modifier = Modifier.align(Alignment.CenterEnd)) {
-                        Text(
-                            "${(LocalDate.now().year - 1) / 100}",
-                            color = Color.White.copy(alpha = 0.85f), fontSize = 18.sp,
-                            fontWeight = FontWeight.Black, lineHeight = 18.sp,
-                        )
-                        Text(
-                            "%02d".format((LocalDate.now().year - 1) % 100),
-                            color = Color.White.copy(alpha = 0.85f), fontSize = 18.sp,
-                            fontWeight = FontWeight.Black, lineHeight = 18.sp,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Box(Modifier.width(22.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(C.Accent))
-                    Spacer(Modifier.width(6.dp))
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF3A3D42)))
-                    Spacer(Modifier.width(6.dp))
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF3A3D42)))
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    Modifier.fillMaxWidth().clickable { tab = 1 },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("🏅 Achievements  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("${achievementsUnlocked(store)} of 18  ›", color = C.Muted, fontSize = 14.sp)
+                    item { StatCard("Episodes", "%,d".format(episodes), onStats) }
+                    item { StatCard("Show time", fmtDuration(showMinutes), onStats) }
+                    item { StatCard("Movies", "%,d".format(store.watchedMovies.size), onStats) }
+                    item { StatCard("Movie time", fmtDuration(minutesOf(store, "movie")), onStats) }
+                    item { StatCard("Shows", "%,d".format(store.watchedShows.size), onStats) }
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -352,6 +208,7 @@ fun ProfileScreen(
         stickyHeader {
             LazyRow(
                 modifier = Modifier.fillMaxWidth().background(Color.Black)
+                    .statusBarsPadding()
                     .padding(top = 8.dp, bottom = 2.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(26.dp),
@@ -405,9 +262,9 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun StatCard(label: String, value: String) {
+private fun StatCard(label: String, value: String, onClick: () -> Unit = {}) {
     Column(
-        Modifier.width(104.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.width(104.dp).clip(RoundedCornerShape(16.dp)).clickable { onClick() }
             .border(1.dp, C.Line, RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 14.dp)
     ) {
@@ -458,12 +315,17 @@ fun AchievementsSection(store: Store, onSeeAll: (String, String) -> Unit = { _, 
         Spacer(Modifier.height(18.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             items(achievements) { (label, icon, done) ->
-                Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.width(78.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
-                        Modifier.size(88.dp, 100.dp).clip(RoundedCornerShape(18.dp))
+                        Modifier.size(66.dp, 76.dp).clip(
+                            RoundedCornerShape(
+                                topStart = 16.dp, topEnd = 16.dp,
+                                bottomStart = 34.dp, bottomEnd = 34.dp,
+                            )
+                        )
                             .background(
                                 Brush.verticalGradient(
                                     if (done) listOf(Color(0xFFD8DEE8), Color(0xFF8E97A8))
@@ -472,7 +334,7 @@ fun AchievementsSection(store: Store, onSeeAll: (String, String) -> Unit = { _, 
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(icon, fontSize = 28.sp)
+                        Text(icon, fontSize = 22.sp)
                     }
                     Spacer(Modifier.height(10.dp))
                     Text(label, color = if (done) Color.White else C.Muted, fontSize = 13.sp, lineHeight = 16.sp)

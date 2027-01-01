@@ -25,6 +25,9 @@ import io.github.monkeyddavid09.trackit.data.Store
 import io.github.monkeyddavid09.trackit.data.UserProfile
 import io.github.monkeyddavid09.trackit.ui.C
 import io.github.monkeyddavid09.trackit.ui.DetailScreen
+import io.github.monkeyddavid09.trackit.ui.EpisodeRow
+import io.github.monkeyddavid09.trackit.ui.Histogram
+import io.github.monkeyddavid09.trackit.data.EpisodeItem
 import io.github.monkeyddavid09.trackit.ui.LibraryScreen
 import io.github.monkeyddavid09.trackit.ui.LoginScreen
 import io.github.monkeyddavid09.trackit.ui.ProfileScreen
@@ -117,6 +120,18 @@ class ScreenshotTest {
                         firstAired = today.plusDays(1).toString() + "T10:00:00.000Z",
                     )
                 )
+                calendarShows.add(CalendarEntry(
+                    today.plusDays(2).toString(), "show", show("Harry Potter", 5),
+                    season = 1, episode = 3, episodeTitle = "TBA",
+                    firstAired = today.plusDays(2).toString() + "T05:00:00.000Z"))
+                calendarShows.add(CalendarEntry(
+                    today.plusDays(7).toString(), "show", show("The Pitt", 6),
+                    season = 3, episode = 1, episodeTitle = "6:00 A.M.",
+                    firstAired = today.plusDays(7).toString() + "T02:00:00.000Z"))
+                calendarShows.add(CalendarEntry(
+                    today.minusDays(3).toString(), "show", show("12 Monkeys", 1),
+                    season = 2, episode = 8, episodeTitle = "Lullaby",
+                    firstAired = today.minusDays(3).toString() + "T10:00:00.000Z"))
                 for (i in 0 until 6098) {
                     history.add(
                         HistoryEntry(
@@ -322,6 +337,81 @@ class ScreenshotTest {
             }
         }
         shot("12-see-all-watched")
+    }
+
+    @Test
+    fun capture_calendar() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    LibraryScreen(store, onOpen = {}, onSearch = {}, onOpenLists = {}, initialShowTab = 3)
+                }
+            }
+        }
+        shot("14-calendar-upcoming")
+    }
+
+    @Test
+    fun capture_episodes() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                val showItem = show("The Apothecary Diaries", 7)
+                androidx.compose.foundation.layout.Column(
+                    Modifier.fillMaxSize().background(Color.Black).padding(16.dp)
+                ) {
+                    EpisodeRow(store, showItem, EpisodeItem(1, 1, "Maomao", rating = 8.1,
+                        firstAired = "2023-10-22T14:40:00.000Z", runtime = 23, watched = true)) {}
+                    EpisodeRow(store, showItem, EpisodeItem(1, 2, "Chilly Apothecary",
+                        rating = 8.1, firstAired = "2023-10-22T14:40:00.000Z", runtime = 23,
+                        watched = true)) {}
+                    EpisodeRow(store, showItem, EpisodeItem(1, 61, "Episode 61",
+                        rating = 0.0, firstAired = "2027-04-02T14:40:00.000Z", runtime = 23,
+                        watched = false)) {}
+                }
+            }
+        }
+        shot("15-episode-marking")
+    }
+
+    @Test
+    fun capture_statsHistogram() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    StatsScreen(store, onBack = {}, onOpen = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        repeat(6) {
+            rule.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.85f, endY = height * 0.2f, durationMillis = 300)
+            }
+            rule.waitForIdle(); Thread.sleep(200)
+        }
+        shot("16-stats-lower")
+    }
+
+    @Test
+    fun capture_histogram() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                Box(Modifier.fillMaxSize().background(Color.Black).padding(16.dp)) {
+                    Histogram(
+                        listOf(2, 2, 4, 2, 10, 39, 95, 95, 41, 13),
+                        (1..10).map { "$it" },
+                    )
+                }
+            }
+        }
+        shot("17-histogram")
     }
 
     @Test
