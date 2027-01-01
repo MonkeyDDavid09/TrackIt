@@ -13,6 +13,13 @@ A small movie and TV tracker that runs in the browser. Mark episodes, keep a wat
 - **Offline:** works as an installed web app. Data is saved in the browser.
 - **Backup:** export and import your library as a JSON file.
 
+## Get it
+
+- **Android APK:** download `TrackIt-v1.0.0.apk` from the
+  [latest release](https://github.com/MonkeyDDavid09/TrackIt/releases/latest).
+  Fully offline, no permissions. Source is in [`android/`](android/).
+- **Web app:** https://monkeyddavid09.github.io/TrackIt/ — installable as a PWA.
+
 ## Run it
 
 Open `index.html` in a browser. That is enough.
