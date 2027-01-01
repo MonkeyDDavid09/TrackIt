@@ -405,7 +405,7 @@ function viewTitle(id) {
     });
   }
 
-  html += '<p class="note">Data is saved only in this browser.</p>';
+  html += '<p class="note">Data is saved only on this device.</p>';
   return html;
 }
 
@@ -420,7 +420,7 @@ function viewSettings() {
     <label class="btn sm">Import<input type="file" id="import-file" accept="application/json,.json" hidden></label>
   </div>
   <div class="setting">
-    <div><h3>Clear all data</h3><p>Remove every title, episode mark and rating from this browser.</p></div>
+    <div><h3>Clear all data</h3><p>Remove every title, episode mark and rating from this device.</p></div>
     <button class="btn sm danger" data-act="clear">Clear</button>
   </div>
   <div class="setting">
@@ -520,17 +520,23 @@ document.addEventListener('click', (e) => {
   }
 
   if (act === 'export') {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const json = JSON.stringify(state, null, 2);
+    const filename = 'trackit-backup-' + today() + '.json';
+    if (window.TrackItAndroid && window.TrackItAndroid.exportBackup) {
+      window.TrackItAndroid.exportBackup(json, filename);
+      return;
+    }
+    const blob = new Blob([json], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'trackit-backup-' + today() + '.json';
+    a.download = filename;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     return;
   }
 
   if (act === 'clear') {
-    if (!confirm('Remove all TrackIt data from this browser?')) return;
+    if (!confirm('Remove all TrackIt data from this device?')) return;
     state = defaultState();
     save(); render(); return;
   }
