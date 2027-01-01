@@ -330,15 +330,17 @@ fun RatingsSection(store: Store, onSeeAll: (String, String) -> Unit = { _, _ -> 
 
 @Composable
 fun WatchHistorySection(store: Store, onOpen: (MediaItem) -> Unit, onSeeAll: (String, String) -> Unit = { _, _ -> }) {
+    var historyExpanded by remember { mutableStateOf(true) }
     Column(Modifier.padding(top = 8.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("◷ Watch History  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            SectionTitle("Watch History", expanded = historyExpanded, modifier = Modifier.weight(1f)) { historyExpanded = !historyExpanded }
             Text("See all  ›", color = C.Muted, fontSize = 14.sp,
                 modifier = Modifier.clickable { onSeeAll("history", "Watch History") })
         }
+        if (historyExpanded) {
         Spacer(Modifier.height(16.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -346,7 +348,7 @@ fun WatchHistorySection(store: Store, onOpen: (MediaItem) -> Unit, onSeeAll: (St
         ) {
             items(store.history.take(20), key = { it.watchedAt + it.traktId + (it.episode ?: 0) }) { h ->
                 Box(
-                    Modifier.width(300.dp).height(170.dp).clip(RoundedCornerShape(16.dp))
+                    Modifier.width(280.dp).height(158.dp).clip(RoundedCornerShape(16.dp))
                         .clickable {
                             store.findItem(if (h.type == "movie") "movie" else "show", h.traktId)
                                 ?.let(onOpen)
@@ -372,21 +374,24 @@ fun WatchHistorySection(store: Store, onOpen: (MediaItem) -> Unit, onSeeAll: (St
                 }
             }
         }
+        }
     }
 }
 
 @Composable
 fun WatchedRails(store: Store, onOpen: (MediaItem) -> Unit, onSeeAll: (String, String) -> Unit = { _, _ -> }) {
     var seg by remember { mutableStateOf(1) }
+    var watchedExpanded by remember { mutableStateOf(true) }
     Column(Modifier.padding(top = 22.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("▭ Watched  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            SectionTitle("Watched", expanded = watchedExpanded, modifier = Modifier.weight(1f)) { watchedExpanded = !watchedExpanded }
             Text("See all  ›", color = C.Muted, fontSize = 14.sp,
                 modifier = Modifier.clickable { onSeeAll("watched", "Watched") })
         }
+        if (watchedExpanded) {
         Spacer(Modifier.height(14.dp))
         Segmented(
             listOf("All", "Movies", "Shows"), seg, { seg = it },
@@ -401,7 +406,8 @@ fun WatchedRails(store: Store, onOpen: (MediaItem) -> Unit, onSeeAll: (String, S
         PosterRail(store, "", items, onOpen)
         PosterRail(store, "Watchlist", store.watchlistMovies + store.watchlistShows, onOpen,
             onSeeAll = { onSeeAll("watchlist", "Watchlist") })
-        PosterRail(store, "♥ Favourites", store.favoriteMovies + store.favoriteShows, onOpen,
+        PosterRail(store, "Favourites", store.favoriteMovies + store.favoriteShows, onOpen,
             onSeeAll = { onSeeAll("favourites", "Favourites") })
+        }
     }
 }

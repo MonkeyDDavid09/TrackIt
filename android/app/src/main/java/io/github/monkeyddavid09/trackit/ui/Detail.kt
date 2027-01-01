@@ -3,6 +3,7 @@ package io.github.monkeyddavid09.trackit.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,9 +33,11 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.PlaylistAdd
@@ -61,7 +64,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.JsonObject
 import io.github.monkeyddavid09.trackit.data.EpisodeItem
+import io.github.monkeyddavid09.trackit.data.ExternalRatings
 import io.github.monkeyddavid09.trackit.data.MediaItem
+import io.github.monkeyddavid09.trackit.data.RatingsFetcher
 import io.github.monkeyddavid09.trackit.data.PersonItem
 import io.github.monkeyddavid09.trackit.data.SeasonItem
 import io.github.monkeyddavid09.trackit.data.Store
@@ -79,6 +84,7 @@ import io.github.monkeyddavid09.trackit.data.s
 fun DetailScreen(
     store: Store, initial: MediaItem,
     onBack: () -> Unit, onOpen: (MediaItem) -> Unit,
+    seededRatings: ExternalRatings? = null, // QA screenshots only
 ) {
     val context = LocalContext.current
     var item by remember(initial.key) { mutableStateOf(initial) }
@@ -93,6 +99,17 @@ fun DetailScreen(
     var imageTab by remember { mutableStateOf(0) }
     val inLists = remember { mutableStateListOf<Pair<String, Int>>() }
     var toast by remember { mutableStateOf<String?>(null) }
+    // External ratings (IMDb/Metacritic/RT), keyless — see Ratings.kt.
+    var external by remember(initial.key) { mutableStateOf(seededRatings) }
+    var ratingsLoading by remember(initial.key) { mutableStateOf(false) }
+
+    LaunchedEffect(item.imdb, item.key) {
+        if (external == null && !item.imdb.isNullOrBlank()) {
+            ratingsLoading = true
+            external = RatingsFetcher.fetch(context, item)
+            ratingsLoading = false
+        }
+    }
 
     val inWatchlist = (store.watchlistMovies + store.watchlistShows).any { it.key == item.key }
     val isWatched = item.watched ||
@@ -298,38 +315,97 @@ fun DetailScreen(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            // Ratings pills (Trakt only — no fake external ratings)
-            Row(
-                Modifier.padding(horizontal = 16.dp),
+            // Ratings pills like Cinopsys: Trakt | IMDb | Metacritic | RT.
+            // External scores are keyless (Ratings.kt); missing ones hide,
+            // RT shows % only when the source gives one, else average/10.
+            val ext = external
+            fun openUrl(url: String?) {
+                if (!url.isNullOrBlank()) runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }
+            }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier.clip(RoundedCornerShape(999.dp)).background(C.Card)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(C.Pink),
-                        contentAlignment = Alignment.Center,
+                item {
+                    RatingPill(
+                        badge = {
+                            Box(
+                                Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(C.Pink),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            }
+                        },
+                        value = String.format("%.1f", item.rating),
                     ) {
-                        Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        openUrl(
+                            if (item.isShow) "https://trakt.tv/shows/${item.slug}"
+                            else "https://trakt.tv/movies/${item.slug}"
+                        )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text(String.format("%.1f", item.rating), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (item.votes > 0) {
-                    Text("${item.votes} votes", color = C.Muted, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    item {
+                        Text("${item.votes} votes", color = C.Muted, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    }
+                }
+                if (ext?.imdb != null) {
+                    item {
+                        RatingPill(
+                            badge = {
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFFF5C518))
+                                        .padding(horizontal = 5.dp, vertical = 3.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("IMDb", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                }
+                            },
+                            value = String.format("%.1f", ext.imdb),
+                        ) { openUrl(ext.imdbUrl) }
+                    }
+                }
+                if (ext?.metacritic != null) {
+                    item {
+                        RatingPill(
+                            badge = {
+                                Box(
+                                    Modifier.size(22.dp).clip(CircleShape).background(Color(0xFFFFCC34)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("M", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+                            },
+                            value = "${ext.metacritic}",
+                        ) { openUrl(ext.metacriticUrl) }
+                    }
+                }
+                if (ext?.rtScore != null || ext?.rtAverage != null) {
+                    item {
+                        RatingPill(
+                            badge = { Text("🍅", fontSize = 17.sp) },
+                            value = if (ext.rtScore != null) "${ext.rtScore}%"
+                                else String.format("%.1f/10", ext.rtAverage),
+                        ) { openUrl(ext.rtUrl) }
+                    }
+                }
+                if (ratingsLoading && ext == null) {
+                    item { RatingsShimmerPill() }
                 }
                 if (store.ratingOf(item) > 0) {
-                    Row(
-                        Modifier.clip(RoundedCornerShape(999.dp)).background(C.BlueBadge)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Filled.Star, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("You: ${store.ratingOf(item)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    item {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(999.dp)).background(C.BlueBadge)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Star, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("You: ${store.ratingOf(item)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -384,11 +460,25 @@ fun DetailScreen(
             }
             if (item.lastWatchedAt != null || item.plays > 0) {
                 Spacer(Modifier.height(14.dp))
-                Text(
-                    "◷  ${fmtDateTime(item.lastWatchedAt)} · ${item.plays} plays  ›",
-                    color = C.Muted, fontSize = 13.sp,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.AccessTime, null, tint = C.Muted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "${fmtDateTime(item.lastWatchedAt)} · ${item.plays} plays",
+                        color = C.Muted, fontSize = 13.sp,
+                    )
+                    Icon(
+                        Icons.Filled.ChevronRight, null, tint = C.Muted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
             Spacer(Modifier.height(20.dp))
             // Rate / Lists / Comments / More circles
@@ -417,7 +507,7 @@ fun DetailScreen(
                     }
                 }
                 CircleAction("More", onClick = { showMore = true }) {
-                    Text("⌄", color = Color.White, fontSize = 21.sp)
+                    Icon(Icons.Filled.KeyboardArrowDown, "More", tint = Color.White, modifier = Modifier.size(26.dp))
                 }
             }
             Spacer(Modifier.height(20.dp))
@@ -472,7 +562,7 @@ fun DetailScreen(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Cast & Crew  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    SectionTitle("Cast & Crew", modifier = Modifier.weight(1f))
                     Text(if (castExpanded) "See less" else "See all", color = C.Accent, fontSize = 14.sp,
                         modifier = Modifier.clickable { castExpanded = !castExpanded })
                 }
@@ -549,7 +639,7 @@ fun DetailScreen(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Seasons  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    SectionTitle("Seasons", modifier = Modifier.weight(1f))
                     if (remainingMin > 0) {
                         Text(
                             "~${remainingMin / 60}h ${remainingMin % 60}m remaining",
@@ -615,10 +705,7 @@ fun DetailScreen(
         // Release dates (movie)
         if (!item.isShow && item.released != null) {
             item {
-                Text(
-                    "Release Dates  ⌄", color = Color.White, fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                SectionTitle("Release Dates", modifier = Modifier.padding(horizontal = 16.dp))
                 Spacer(Modifier.height(14.dp))
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp)
@@ -632,16 +719,13 @@ fun DetailScreen(
         }
         // More like this
         if (related.isNotEmpty()) {
-            item { PosterRail(store, "More like this  ⌄", related, onOpen) }
+            item { PosterRail(store, "More like this", related, onOpen) }
         }
         // Videos
         if (!item.trailer.isNullOrBlank()) {
             item {
                 Spacer(Modifier.height(24.dp))
-                Text(
-                    "Videos  ⌄", color = Color.White, fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                SectionTitle("Videos", modifier = Modifier.padding(horizontal = 16.dp))
                 Spacer(Modifier.height(14.dp))
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -680,7 +764,7 @@ fun DetailScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Images  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
+                SectionTitle("Images", modifier = Modifier.weight(1f))
                 listOf("Backdrops", "Posters").forEachIndexed { i, label ->
                     val selected = imageTab == i
                     Row(
@@ -719,10 +803,7 @@ fun DetailScreen(
         if (inLists.isNotEmpty()) {
             item {
                 Spacer(Modifier.height(26.dp))
-                Text(
-                    "In lists  ⌄", color = Color.White, fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                SectionTitle("In lists", modifier = Modifier.padding(horizontal = 16.dp))
                 Spacer(Modifier.height(14.dp))
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -959,4 +1040,36 @@ private fun ReleaseRow(label: String, country: String?, date: String) {
         }
         Text(date, color = C.Muted, fontSize = 14.sp)
     }
+}
+
+@Composable
+private fun RatingPill(badge: @Composable () -> Unit, value: String, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(999.dp)).background(C.Card)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        badge()
+        Spacer(Modifier.width(8.dp))
+        Text(value, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+    }
+}
+
+@Composable
+private fun RatingsShimmerPill() {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "ratings-shimmer")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f, targetValue = 0.85f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(650),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "ratings-shimmer-alpha",
+    )
+    Box(
+        Modifier.size(width = 118.dp, height = 42.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(C.Card2.copy(alpha = alpha))
+    )
 }

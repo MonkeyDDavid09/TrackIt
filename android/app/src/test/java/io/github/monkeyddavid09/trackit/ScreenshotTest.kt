@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import io.github.monkeyddavid09.trackit.data.CalendarEntry
+import io.github.monkeyddavid09.trackit.data.ExternalRatings
 import io.github.monkeyddavid09.trackit.data.HistoryEntry
 import io.github.monkeyddavid09.trackit.data.MediaItem
 import io.github.monkeyddavid09.trackit.data.Store
@@ -250,7 +252,8 @@ class ScreenshotTest {
             MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
                 val store = seededStore()
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    DetailScreen(store, show("The Further Mis-Adventures of the Time Travellers", 1), onBack = {}, onOpen = {})
+                    DetailScreen(store, show("12 Monkeys", 1), onBack = {}, onOpen = {},
+                        seededRatings = ExternalRatings(imdb = 7.7, metacritic = 57, rtAverage = 7.3))
                 }
             }
         }
@@ -264,7 +267,8 @@ class ScreenshotTest {
             MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
                 val store = seededStore()
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    DetailScreen(store, movie("The Chaser", 10), onBack = {}, onOpen = {})
+                    DetailScreen(store, movie("The Chaser", 10), onBack = {}, onOpen = {},
+                        seededRatings = ExternalRatings(imdb = 7.8, metacritic = 64, rtAverage = 6.6))
                 }
             }
         }
@@ -509,5 +513,49 @@ class ScreenshotTest {
             }
         }
         shot("13-year-review")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi") // Pad 5 portrait
+    fun capture_tabletProfile() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black),
+                    contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                    Box(
+                        Modifier.widthIn(max = 840.dp).fillMaxSize()
+                    ) {
+                        ProfileScreen(store, onOpen = {}, onSettings = {}, onStats = {})
+                        BottomPill(
+                            store = store, current = Screen.Profile, onTab = {},
+                            modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                                .padding(horizontal = 18.dp, vertical = 10.dp)
+                                .widthIn(max = 430.dp),
+                        )
+                    }
+                }
+            }
+        }
+        shot("23-tablet-profile")
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-xhdpi") // Pad 5 landscape
+    fun capture_tabletStats() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black),
+                    contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                        StatsScreen(store, onBack = {}, onOpen = {})
+                    }
+                }
+            }
+        }
+        shot("24-tablet-stats")
     }
 }

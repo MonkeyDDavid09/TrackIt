@@ -27,6 +27,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -158,12 +161,13 @@ fun TrackItApp() {
 
     BackHandler(enabled = backStack.isNotEmpty() || !showNav) { back() }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
-        val tablet = maxWidth > 840.dp
-        Box(
-            Modifier.fillMaxSize()
-                .then(if (tablet) Modifier.padding(horizontal = 60.dp) else Modifier)
-        ) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color.Black),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        // Tablet: centred max-width column so cards/history/histogram keep
+        // phone-like proportions instead of stretching full width.
+        Box(Modifier.widthIn(max = 840.dp).fillMaxWidth().fillMaxHeight()) {
             AnimatedContent(
                 targetState = screen,
                 transitionSpec = {
@@ -246,7 +250,8 @@ fun TrackItApp() {
                     onTab = { tab(it) },
                     modifier = Modifier.align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(horizontal = if (tablet) 120.dp else 18.dp, vertical = 10.dp),
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                        .widthIn(max = 430.dp),
                 )
             }
         }
@@ -310,7 +315,7 @@ fun BottomPill(
                             else -> {
                                 val avatar = store.profile?.avatar
                                 if (store.loggedIn && avatar != null) {
-                                    CircleImage(avatar, Modifier.size(34.dp))
+                                    CircleImage(avatar, Modifier.size(34.dp).aspectRatio(1f))
                                 } else if (store.loggedIn) {
                                     Box(
                                         Modifier.size(34.dp).clip(CircleShape)

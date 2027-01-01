@@ -21,12 +21,14 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -37,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -258,10 +261,48 @@ fun Starfield(modifier: Modifier = Modifier) {
     }
 }
 
+/** Proper expand/collapse chevron icon (never a text glyph): points down
+ *  when expanded, rotates to point right when collapsed. One size/tint
+ *  everywhere so section headers line up. */
 @Composable
-fun SectionHeader(title: String, count: Int? = null, modifier: Modifier = Modifier) {
+fun SectionChevron(expanded: Boolean = true, modifier: Modifier = Modifier) {
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 0f else -90f, tween(220), label = "chevron",
+    )
+    Icon(
+        Icons.Filled.KeyboardArrowDown, if (expanded) "Collapse" else "Expand",
+        tint = C.Muted,
+        modifier = modifier.size(20.dp)
+            .rotate(rotation),
+    )
+}
+
+/** Section title + aligned chevron, Cinopsys style ("Cast & Crew ∨").
+ *  No leading glyph icons — reference headers have none. */
+@Composable
+fun SectionTitle(
+    title: String, expanded: Boolean = true,
+    modifier: Modifier = Modifier, onToggle: (() -> Unit)? = null,
+) {
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        modifier.then(if (onToggle != null) Modifier.clickable { onToggle() } else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Spacer(Modifier.width(2.dp))
+        SectionChevron(expanded)
+    }
+}
+
+@Composable
+fun SectionHeader(
+    title: String, count: Int? = null, modifier: Modifier = Modifier,
+    expanded: Boolean = true, onToggle: (() -> Unit)? = null,
+) {
+    Row(
+        modifier.fillMaxWidth()
+            .then(if (onToggle != null) Modifier.clickable { onToggle() } else Modifier)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -269,7 +310,7 @@ fun SectionHeader(title: String, count: Int? = null, modifier: Modifier = Modifi
             color = C.Muted, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
-        Text("⌄", color = C.Muted, fontSize = 17.sp)
+        SectionChevron(expanded)
     }
 }
 
@@ -352,9 +393,11 @@ fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
 fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modifier, highlightMax: Boolean = true, onBarClick: ((Int) -> Unit)? = null) {
     val max = (values.maxOrNull() ?: 1).coerceAtLeast(1)
     val maxIdx = values.indexOf(values.maxOrNull() ?: 0)
-    // Fixed slots (count 16dp / bar area 96dp / label 18dp) and equal-weight
-    // columns: every bar sits on the same baseline, widths/gaps symmetrical.
-    Row(modifier.fillMaxWidth().height(158.dp)) {
+    // Reserved slots so count labels are never clipped by the tallest bar:
+    // count 20dp / gap 4dp / bar area 92dp / gap 4dp / label 20dp, one
+    // baseline, equal columns. Width capped so tablet columns don't spread.
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().height(144.dp)) {
         values.forEachIndexed { i, v ->
             Column(
                 Modifier.weight(1f).then(
@@ -363,17 +406,20 @@ fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modi
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
-                    Modifier.fillMaxWidth().height(116.dp),
+                    Modifier.fillMaxWidth().height(120.dp),
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.height(16.dp), contentAlignment = Alignment.BottomCenter) {
-                            if (v > 0) Text("$v", color = C.Muted, fontSize = 11.sp, maxLines = 1)
+                        Box(Modifier.height(20.dp), contentAlignment = Alignment.BottomCenter) {
+                            if (v > 0) Text(
+                                "$v", color = C.Muted, fontSize = 11.sp, lineHeight = 13.sp,
+                                maxLines = 1, softWrap = false,
+                            )
                         }
                         Spacer(Modifier.height(4.dp))
                         Box(
                             Modifier.width(20.dp)
-                                .height((4 + 92 * v / max).dp)
+                                .height((4 + 88 * v / max).dp)
                             .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
                             .background(
                                 if (highlightMax && i == maxIdx) Color(0xFFD6E4F7)
@@ -383,11 +429,12 @@ fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modi
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                Box(Modifier.height(18.dp), contentAlignment = Alignment.TopCenter) {
-                    Text(labels.getOrElse(i) { "" }, color = C.Muted, fontSize = 12.sp, maxLines = 1)
+                Box(Modifier.height(20.dp), contentAlignment = Alignment.TopCenter) {
+                    Text(labels.getOrElse(i) { "" }, color = C.Muted, fontSize = 12.sp, lineHeight = 14.sp, maxLines = 1, softWrap = false)
                 }
             }
         }
+    }
     }
 }
 

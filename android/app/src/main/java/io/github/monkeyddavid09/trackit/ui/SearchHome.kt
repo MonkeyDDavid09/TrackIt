@@ -188,12 +188,16 @@ fun PosterRail(
     onOpen: (MediaItem) -> Unit, onSeeAll: (() -> Unit)? = null,
 ) {
     if (items.isEmpty()) return
+    var expanded by remember(title) { mutableStateOf(true) }
     Column(Modifier.padding(top = 22.dp)) {
-        Row(
+        if (title.isNotBlank()) Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            SectionTitle(
+                title.removeSuffix("  ⌄"), expanded = expanded,
+                modifier = Modifier.weight(1f),
+            ) { expanded = !expanded }
             if (onSeeAll != null) {
                 Text(
                     "See all  ›", color = C.Muted, fontSize = 14.sp,
@@ -201,6 +205,7 @@ fun PosterRail(
                 )
             }
         }
+        if (expanded) {
         Spacer(Modifier.height(14.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -220,6 +225,7 @@ fun PosterRail(
                     )
                 }
             }
+        }
         }
     }
 }

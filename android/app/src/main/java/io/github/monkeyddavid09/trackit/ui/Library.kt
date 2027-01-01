@@ -223,7 +223,7 @@ fun SortBar(sortLabel: String, onSearch: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             Text(sortLabel, color = Color.White, fontSize = 13.sp, maxLines = 1, softWrap = false)
             Spacer(Modifier.width(8.dp))
-            Text("⌄", color = Color.White, fontSize = 14.sp)
+            SectionChevron()
         }
         Spacer(Modifier.weight(1f))
         Row(
