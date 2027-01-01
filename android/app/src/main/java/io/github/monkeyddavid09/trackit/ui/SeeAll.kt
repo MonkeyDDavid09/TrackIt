@@ -61,7 +61,54 @@ fun SeeAllScreen(
     var sort by remember { mutableStateOf(0) }
     val sorts = listOf("Recent", "Title", "Rating", "Year")
 
-    val base: List<MediaItem> = when (kind) {
+    val base: List<MediaItem> = when {
+        kind.startsWith("genre:") -> {
+            val parts = kind.split(":")
+            val genre = parts.getOrNull(1) ?: ""
+            val type = parts.getOrNull(2) ?: "all"
+            (store.watchedMovies + store.watchedShows).filter {
+                genre in it.genres && (type == "all" || it.type == type)
+            }
+        }
+        kind.startsWith("decade:") -> {
+            val decade = kind.removePrefix("decade:").toIntOrNull() ?: 0
+            (store.watchedMovies + store.watchedShows).filter {
+                it.year != null && it.year in decade..decade + 9
+            }
+        }
+        kind.startsWith("rating:") -> {
+            val r = kind.removePrefix("rating:").toIntOrNull() ?: 0
+            (store.watchedMovies + store.watchedShows).filter { store.ratingOf(it) == r }
+        }
+        kind.startsWith("day:") -> {
+            val day = kind.removePrefix("day:")
+            store.history.filter {
+                runCatching {
+                    OffsetDateTime.parse(it.watchedAt)
+                        .atZoneSameInstant(ZoneId.systemDefault()).toLocalDate().toString()
+                }.getOrNull() == day
+            }.mapNotNull { h ->
+                store.findItem(if (h.type == "movie") "movie" else "show", h.traktId)
+            }.distinctBy { it.key }
+        }
+        kind.startsWith("period:") -> {
+            // period:<startIso>:<endIso>:<all|movie|show> — stats drill-down
+            val parts = kind.split(":")
+            val start = parts.getOrNull(1) ?: ""
+            val end = parts.getOrNull(2) ?: ""
+            val type = parts.getOrNull(3) ?: "all"
+            store.history.filter { h ->
+                val d = runCatching {
+                    OffsetDateTime.parse(h.watchedAt)
+                        .atZoneSameInstant(ZoneId.systemDefault()).toLocalDate().toString()
+                }.getOrNull() ?: return@filter false
+                d >= start && d <= end &&
+                    (type == "all" || (if (h.type == "movie") "movie" else "show") == type)
+            }.mapNotNull { h ->
+                store.findItem(if (h.type == "movie") "movie" else "show", h.traktId)
+            }.distinctBy { it.key }
+        }
+        else -> when (kind) {
         "watched", "recent" -> store.watchedMovies + store.watchedShows
         "watchlist" -> store.watchlistMovies + store.watchlistShows
         "favourites" -> store.favoriteMovies + store.favoriteShows
@@ -69,6 +116,7 @@ fun SeeAllScreen(
         "trendingShows" -> store.trendingShows
         "trendingMovies" -> store.trendingMovies
         else -> emptyList()
+        }
     }
     val filtered = base.filter {
         when (seg) { 1 -> !it.isShow; 2 -> it.isShow; else -> true }
