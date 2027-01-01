@@ -349,7 +349,7 @@ fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modifier, highlightMax: Boolean = true) {
+fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modifier, highlightMax: Boolean = true, onBarClick: ((Int) -> Unit)? = null) {
     val max = (values.maxOrNull() ?: 1).coerceAtLeast(1)
     val maxIdx = values.indexOf(values.maxOrNull() ?: 0)
     // Fixed slots (count 16dp / bar area 96dp / label 18dp) and equal-weight
@@ -357,7 +357,9 @@ fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modi
     Row(modifier.fillMaxWidth().height(158.dp)) {
         values.forEachIndexed { i, v ->
             Column(
-                Modifier.weight(1f),
+                Modifier.weight(1f).then(
+                    if (onBarClick != null) Modifier.clickable { onBarClick(i) } else Modifier
+                ),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
