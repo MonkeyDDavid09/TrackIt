@@ -83,6 +83,33 @@ class Store(context: Context) {
 
     fun ratingOf(item: MediaItem): Int = ratings[item.key] ?: item.userRating
 
+    /** Persisted + live dropped keys: a failed dropped fetch must never
+     *  resurrect dropped shows in Home/Watching (alpha6). */
+    val droppedKeySet: Set<String>
+        get() = droppedKeys + droppedShows.map { it.key } + droppedMovies.map { it.key }
+
+    fun isDropped(item: MediaItem): Boolean = item.key in droppedKeySet
+
+    /**
+     * The one in-progress definition used by Home Up Next AND Library
+     * Watching: started, not dropped, and aired unwatched episodes remain.
+     * Caught-up shows (watched == aired, e.g. 60/60) are excluded — they
+     * belong in Calendar, not Watching. A future next-episode air date also
+     * means nothing aired is left to watch.
+     */
+    fun inProgressShows(): List<MediaItem> {
+        val dropped = droppedKeySet
+        val now = java.time.OffsetDateTime.now()
+        return watchedShows.filter { show ->
+            show.key !in dropped && show.watchedEps > 0 && show.totalEps > 0 &&
+                show.watchedEps < show.totalEps &&
+                !(show.nextAired?.let {
+                    runCatching { java.time.OffsetDateTime.parse(it).isAfter(now) }
+                        .getOrDefault(false)
+                } ?: false)
+        }.sortedByDescending { it.lastWatchedAt ?: "" }
+    }
+
     private fun applyRating(item: MediaItem): MediaItem {
         item.userRating = ratings[item.key] ?: 0
         return item
@@ -671,16 +698,14 @@ class Store(context: Context) {
 
     /**
      * Next-episode progress for Watching candidates: not dropped, started,
-     * and either behind on aired episodes or a returning show (caught-up
-     * shows still have a next episode, e.g. Harry Potter / Apothecary).
+     * behind on aired episodes. Caught-up shows are excluded from Watching
+     * (alpha6) so they need no progress fetch here; detail fetches on open.
      */
     private suspend fun loadProgress() {
-        val droppedKeys = droppedShows.map { it.key }.toSet() + this.droppedKeys
+        val droppedKeys = droppedKeySet
         val candidates = watchedShows.filter { show ->
-            show.key !in droppedKeys && show.plays > 0 && (
-                show.totalEps == 0 || show.watchedEps < show.totalEps ||
-                    show.status in setOf("returning series", "in production", "planned")
-                )
+            show.key !in droppedKeys && show.plays > 0 &&
+                (show.totalEps == 0 || show.watchedEps < show.totalEps)
         }.sortedByDescending { it.lastWatchedAt ?: "" }.take(80)
         candidates.chunked(4).forEach { batch ->
             batch.map { show -> scope.async { fetchProgress(show) } }.awaitAll()
