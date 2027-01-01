@@ -50,7 +50,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Full-screen "See all" destination. kind: watched|watchlist|favourites|history|ratings|achievements|trendingShows|trendingMovies|recent */
+/** Full-screen "See all" destination. kind: watched|watchlist|favourites|history|ratings|trendingShows|trendingMovies|recent */
 @Composable
 fun SeeAllScreen(
     store: Store, title: String, kind: String,
@@ -100,17 +100,16 @@ fun SeeAllScreen(
             Column(Modifier.weight(1f)) {
                 Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val count = when (kind) {
-                    "history" -> store.history.size
-                    "achievements" -> achievementItems(store).count { it.third }
-                    else -> sorted.size
-                }
+                val count = if (kind == "history") {
+                    store.history.size.takeIf { it > 0 } ?: store.lastHistoryCount
+                } else sorted.size
                 Text(
-                    if (kind == "achievements") "$count of 18 unlocked" else "%,d items".format(count),
+                    if (kind == "history" && store.history.isEmpty() && store.loading)
+                        "Syncing…" else "%,d items".format(count),
                     color = C.Muted, fontSize = 12.sp,
                 )
             }
-            if (kind != "history" && kind != "achievements") {
+            if (kind != "history") {
                 Box(
                     Modifier.size(40.dp).clip(CircleShape).background(C.Card)
                         .clickable { grid = !grid },
@@ -126,41 +125,15 @@ fun SeeAllScreen(
         Spacer(Modifier.height(14.dp))
 
         when (kind) {
-            "achievements" -> {
-                LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-                    items(achievementItems(store)) { (label, icon, done) ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 7.dp)
-                                .clip(RoundedCornerShape(16.dp)).background(C.Card)
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                Modifier.size(52.dp, 58.dp).clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        Brush.verticalGradient(
-                                            if (done) listOf(Color(0xFFD8DEE8), Color(0xFF8E97A8))
-                                            else listOf(Color(0xFF3A3D42), Color(0xFF26282C))
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) { Text(icon, fontSize = 24.sp) }
-                            Spacer(Modifier.width(14.dp))
-                            Text(
-                                label.replace("\n", " "), color = if (done) Color.White else C.Muted,
-                                fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                if (done) "Unlocked" else "Locked",
-                                color = if (done) C.Accent else C.Muted2, fontSize = 12.sp,
-                            )
-                        }
-                    }
-                }
-            }
             "history" -> {
-                LazyColumn(contentPadding = PaddingValues(bottom = 40.dp)) {
+                if (store.history.isEmpty()) {
+                    EmptyState(
+                        if (store.loading) "Syncing history…" else "No history yet",
+                        if (store.loading) "Your watch history is loading from Trakt."
+                        else "Watched movies and episodes will appear here.",
+                    )
+                }
+                LazyColumn(contentPadding = PaddingValues(bottom = 120.dp)) {
                     items(store.history, key = { it.watchedAt + it.traktId + (it.episode ?: 0) + it.title }) { h ->
                         Row(
                             Modifier.fillMaxWidth().clickable {
@@ -248,7 +221,7 @@ fun SeeAllScreen(
                         }
                     }
                 } else {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 40.dp)) {
+                    LazyColumn(contentPadding = PaddingValues(bottom = 120.dp)) {
                         items(sorted, key = { it.key }) { item ->
                             MediaListRow(
                                 store, item,

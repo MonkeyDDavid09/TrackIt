@@ -85,7 +85,7 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
 
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
-        contentPadding = PaddingValues(bottom = 116.dp),
+        contentPadding = PaddingValues(bottom = 144.dp),
     ) {
         item {
             Spacer(Modifier.height(52.dp))
@@ -233,7 +233,7 @@ fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit, 
         .sortedByDescending { it.lastWatchedAt ?: "" }.take(15)
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
-        contentPadding = PaddingValues(bottom = 116.dp),
+        contentPadding = PaddingValues(bottom = 144.dp),
     ) {
         item {
             Box(Modifier.fillMaxWidth()) {
@@ -283,7 +283,7 @@ fun ListsScreen(store: Store, onOpenList: (TraktList) -> Unit) {
     var newName by remember { mutableStateOf("") }
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
-        contentPadding = PaddingValues(bottom = 116.dp),
+        contentPadding = PaddingValues(bottom = 144.dp),
     ) {
         item {
             Box(Modifier.fillMaxWidth()) {

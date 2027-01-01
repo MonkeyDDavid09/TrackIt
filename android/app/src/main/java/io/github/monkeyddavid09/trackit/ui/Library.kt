@@ -150,6 +150,12 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
                 }
             }
             Spacer(Modifier.height(12.dp))
+            // Caught up: no aired episode left to mark. Show next air date
+            // instead of a mark-watched check for an unaired episode.
+            val nextFuture = runCatching {
+                item.nextAired?.let { OffsetDateTime.parse(it).isAfter(OffsetDateTime.now()) }
+            }.getOrNull() ?: false
+            val caughtUp = (item.totalEps > 0 && item.watchedEps >= item.totalEps) || nextFuture
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
@@ -159,21 +165,34 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
                 ) {
                     val s = item.nextSeason; val e = item.nextEpisode
                     Text(
-                        if (s != null && e != null) "S%02dE%02d".format(s, e) else "Next episode",
+                        when {
+                            s != null && e != null -> "S%02dE%02d".format(s, e)
+                            caughtUp -> "Caught up"
+                            else -> "Next episode"
+                        },
                         color = C.Accent, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, softWrap = false,
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        item.nextTitle ?: "", color = C.Muted, fontSize = 14.sp,
+                        when {
+                            caughtUp && !item.nextAired.isNullOrBlank() ->
+                                "Airs ${fmtDate(item.nextAired)}"
+                            caughtUp -> "Waiting for new episodes"
+                            else -> item.nextTitle ?: ""
+                        },
+                        color = C.Muted, fontSize = 14.sp,
                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Icon(Icons.Filled.ChevronRight, null, tint = C.Muted, modifier = Modifier.size(20.dp))
                 }
-                Spacer(Modifier.width(14.dp))
-                Icon(
-                    Icons.Outlined.CheckCircle, "Mark watched", tint = C.Muted,
-                    modifier = Modifier.size(34.dp).clickable { onMarkNext() },
-                )
+                if (!caughtUp) {
+                    Spacer(Modifier.width(14.dp))
+                    Icon(
+                        Icons.Outlined.CheckCircle, "Mark watched", tint = C.Muted,
+                        modifier = Modifier.size(34.dp).clickable { onMarkNext() },
+                    )
+                }
             }
             Spacer(Modifier.height(14.dp))
             val frac = if (item.totalEps > 0) item.watchedEps.toFloat() / item.totalEps else 0f
@@ -181,7 +200,8 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
             Spacer(Modifier.height(8.dp))
             val left = (item.totalEps - item.watchedEps).coerceAtLeast(0)
             Text(
-                "${item.watchedEps}/${item.totalEps} • $left to watch",
+                if (left == 0 && item.totalEps > 0) "${item.watchedEps}/${item.totalEps} • Caught up"
+                else "${item.watchedEps}/${item.totalEps} • $left to watch",
                 color = C.Muted, fontSize = 13.sp,
             )
         }
@@ -324,7 +344,7 @@ private fun WatchingList(store: Store, onOpen: (MediaItem) -> Unit, onSearch: ()
     // Recompose when progress lands; exclude dropped, include caught-up
     // returning shows (they have a next episode still to air).
     @Suppress("UNUSED_EXPRESSION") store.progressVersion
-    val droppedKeys = store.droppedShows.map { it.key }.toSet()
+    val droppedKeys = store.droppedShows.map { it.key }.toSet() + store.droppedKeys
     val inProgress = store.watchedShows.filter { show ->
         show.key !in droppedKeys && show.watchedEps > 0 && (
             show.totalEps == 0 || show.watchedEps < show.totalEps ||
@@ -335,12 +355,15 @@ private fun WatchingList(store: Store, onOpen: (MediaItem) -> Unit, onSearch: ()
         .sortedByDescending { it.lastWatchedAt ?: "" }
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 116.dp),
+        contentPadding = PaddingValues(bottom = 144.dp),
     ) {
         item { SortBar("Recently aired", onSearch) }
         item { SectionHeader("In Progress", inProgress.size) }
         if (inProgress.isEmpty()) {
-            item { EmptyState("Nothing in progress", "Shows you start watching will appear here.") }
+            item {
+                if (store.loading) EmptyState("Syncing…", store.syncStatus ?: "Loading your library from Trakt.")
+                else EmptyState("Nothing in progress", "Shows you start watching will appear here.")
+            }
         }
         items(inProgress, key = { it.key }) { item ->
             WatchingCard(store, item, onClick = { onOpen(item) }, onMarkNext = {
@@ -361,7 +384,7 @@ private fun SimpleList(
 ) {
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 116.dp),
+        contentPadding = PaddingValues(bottom = 144.dp),
     ) {
         item { SortBar(sortLabel, onSearch) }
         item {
@@ -411,7 +434,7 @@ private fun CalendarList(store: Store, shows: Boolean, onOpen: (MediaItem) -> Un
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 116.dp),
+        contentPadding = PaddingValues(bottom = 144.dp),
     ) {
         item {
             Row(

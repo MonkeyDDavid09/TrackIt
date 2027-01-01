@@ -89,7 +89,7 @@ class ScreenshotTest {
         val context = LocalContext.current
         return androidx.compose.runtime.remember {
             Store(context).apply {
-                loggedIn = true; loaded = true
+                loggedIn = true; loaded = true; historyLoaded = true
                 profile = UserProfile("dr_example", "Example", null, "2026-10-01T00:00:00.000Z", "India")
                 // Full-size seed matching Rohit's real totals: 606 movies,
                 // 141 shows, 6,098 episodes.
@@ -106,6 +106,20 @@ class ScreenshotTest {
                         userRating = if (i % 2 == 0) 7 else 0
                     })
                 }
+                // Caught-up returning show (next ep unaired) + dropped show
+                // that must NOT appear in Watching.
+                watchedShows.add(show("The Apothecary Diaries", 700).apply {
+                    watchedEps = 60; totalEps = 60; plays = 60
+                    nextSeason = 3; nextEpisode = 1; nextTitle = "Episode 61"
+                    nextAired = "2027-04-02T14:40:00.000Z"
+                    lastWatchedAt = "2026-12-31T10:00:00.000Z"
+                })
+                val dropped = show("Bhay: The Gaurav Tiwari Story", 701).apply {
+                    watchedEps = 1; totalEps = 8; plays = 1
+                    nextSeason = 1; nextEpisode = 2; nextTitle = "Episode 2"
+                }
+                watchedShows.add(dropped); droppedShows.add(dropped)
+                droppedKeys = setOf(dropped.key)
                 watchlistMovies.add(movie("The Chaser", 10).apply { watched = false })
                 favoriteShows.add(show("Black Clover", 2))
                 trendingShows.addAll(watchedShows.take(10))
@@ -412,6 +426,20 @@ class ScreenshotTest {
             }
         }
         shot("17-histogram")
+    }
+
+    @Test
+    fun capture_history() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    SeeAllScreen(store, "Watch History", "history", onOpen = {}, onBack = {})
+                }
+            }
+        }
+        shot("18-watch-history")
     }
 
     @Test

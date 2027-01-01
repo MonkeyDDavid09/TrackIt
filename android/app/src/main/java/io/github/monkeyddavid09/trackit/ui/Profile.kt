@@ -107,9 +107,16 @@ fun ProfileScreen(
 ) {
     val profile = store.profile
     var tab by remember { mutableStateOf(0) }
-    val tabs = listOf("Statistics", "Achievements", "Ratings", "Watch History", "Watched", "Watchlist", "Favourites")
+    val tabs = listOf("Statistics", "Ratings", "Watch History", "Watched", "Watchlist", "Favourites")
+    // Never paint zeros during/after a failed sync: last-good totals win
+    // until fresh history lands.
     val episodes = store.history.count { it.type == "episode" }
+        .takeIf { it > 0 } ?: store.lastEpisodes
     val showMinutes = minutesOf(store, "episode")
+        .takeIf { it > 0 } ?: store.lastShowMinutes
+    val movieMinutes = minutesOf(store, "movie")
+        .takeIf { it > 0 } ?: store.lastMovieMinutes
+    val syncing = store.loading && store.history.isEmpty()
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
         contentPadding = PaddingValues(bottom = 148.dp),
@@ -194,12 +201,22 @@ fun ProfileScreen(
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { StatCard("Episodes", "%,d".format(episodes), onStats) }
-                    item { StatCard("Show time", fmtDuration(showMinutes), onStats) }
-                    item { StatCard("Movies", "%,d".format(store.watchedMovies.size), onStats) }
-                    item { StatCard("Movie time", fmtDuration(minutesOf(store, "movie")), onStats) }
-                    item { StatCard("Shows", "%,d".format(store.watchedShows.size), onStats) }
+                // Cinopsys order: Episodes, Show time, Movies visible row;
+                // Movie time + Shows after.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatCard("Episodes", if (syncing && episodes == 0) "…" else "%,d".format(episodes), onStats, Modifier.weight(1f))
+                    StatCard("Show time", if (syncing && showMinutes == 0L) "…" else fmtDuration(showMinutes), onStats, Modifier.weight(1f))
+                    StatCard("Movies", "%,d".format(store.watchedMovies.size), onStats, Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatCard("Movie time", if (syncing && movieMinutes == 0L) "…" else fmtDuration(movieMinutes), onStats, Modifier.weight(1f))
+                    StatCard("Shows", "%,d".format(store.watchedShows.size), onStats, Modifier.weight(1f))
+                    Spacer(Modifier.weight(1f))
+                }
+                if (syncing) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(store.syncStatus ?: "Syncing…", color = C.Muted, fontSize = 12.sp)
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -237,21 +254,18 @@ fun ProfileScreen(
 
         when (tab) {
             0 -> {
-                // Reference profile scroll: achievements, ratings, history, rails.
                 // Tapping the Statistics tab itself opens Detailed Statistics.
-                item { AchievementsSection(store, onSeeAll) }
                 item { RatingsSection(store, onSeeAll) }
                 item { WatchHistorySection(store, onOpen, onSeeAll) }
                 item { WatchedRails(store, onOpen, onSeeAll) }
             }
-            1 -> item { AchievementsSection(store, onSeeAll) }
-            2 -> item { RatingsSection(store, onSeeAll) }
-            3 -> {
+            1 -> item { RatingsSection(store, onSeeAll) }
+            2 -> {
                 item { WatchHistorySection(store, onOpen, onSeeAll) }
                 item { WatchedRails(store, onOpen, onSeeAll) }
             }
-            4 -> item { WatchedRails(store, onOpen, onSeeAll) }
-            5 -> item {
+            3 -> item { WatchedRails(store, onOpen, onSeeAll) }
+            4 -> item {
                 PosterRail(store, "Watchlist", store.watchlistMovies + store.watchlistShows, onOpen, onSeeAll = { onSeeAll("watchlist", "Watchlist") })
             }
             else -> item {
@@ -262,9 +276,9 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun StatCard(label: String, value: String, onClick: () -> Unit = {}) {
+private fun StatCard(label: String, value: String, onClick: () -> Unit = {}, modifier: Modifier = Modifier) {
     Column(
-        Modifier.width(104.dp).clip(RoundedCornerShape(16.dp)).clickable { onClick() }
+        modifier.clip(RoundedCornerShape(16.dp)).clickable { onClick() }
             .border(1.dp, C.Line, RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 14.dp)
     ) {
@@ -296,52 +310,6 @@ private fun StatisticsPreview(store: Store, onStats: () -> Unit) {
     }
     RatingsSection(store)
     WatchHistorySection(store, {})
-}
-
-@Composable
-fun AchievementsSection(store: Store, onSeeAll: (String, String) -> Unit = { _, _ -> }) {
-    val all = achievementItems(store)
-    val unlocked = all.count { it.third }
-    val achievements = all
-    Column(Modifier.padding(top = 14.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("🏅 Achievements  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("$unlocked of 18  ›", color = C.Muted, fontSize = 14.sp,
-                modifier = Modifier.clickable { onSeeAll("achievements", "Achievements") })
-        }
-        Spacer(Modifier.height(18.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            items(achievements) { (label, icon, done) ->
-                Column(Modifier.width(78.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        Modifier.size(66.dp, 76.dp).clip(
-                            RoundedCornerShape(
-                                topStart = 16.dp, topEnd = 16.dp,
-                                bottomStart = 34.dp, bottomEnd = 34.dp,
-                            )
-                        )
-                            .background(
-                                Brush.verticalGradient(
-                                    if (done) listOf(Color(0xFFD8DEE8), Color(0xFF8E97A8))
-                                    else listOf(Color(0xFF3A3D42), Color(0xFF26282C))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(icon, fontSize = 22.sp)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Text(label, color = if (done) Color.White else C.Muted, fontSize = 13.sp, lineHeight = 16.sp)
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -437,37 +405,3 @@ fun WatchedRails(store: Store, onOpen: (MediaItem) -> Unit, onSeeAll: (String, S
             onSeeAll = { onSeeAll("favourites", "Favourites") })
     }
 }
-
-
-/** Our own achievement thresholds (not Cinopsys'); tuned to library size. */
-fun achievementItems(store: Store): List<Triple<String, String, Boolean>> {
-    val episodes = store.history.count { it.type == "episode" }
-    val movies = store.watchedMovies.size
-    val shows = store.watchedShows.size
-    val rated = store.ratingsCount
-    val favs = store.favoriteMovies.size + store.favoriteShows.size
-    val lists = store.lists.size
-    val best = bestStreak(store)
-    return listOf(
-        Triple("First\nPlay", "▶", store.history.isNotEmpty()),
-        Triple("Month by\nMonth", "▦", episodes >= 30),
-        Triple("Century\nClub", "💯", episodes >= 100),
-        Triple("Thousand\nEpisodes", "🏆", episodes >= 1000),
-        Triple("Movie\nNight", "🎬", movies >= 10),
-        Triple("Cinephile", "🎞", movies >= 100),
-        Triple("Film\nLibrary", "🎥", movies >= 500),
-        Triple("Show\nStarter", "📺", shows >= 10),
-        Triple("Binge\nWatcher", "🍿", shows >= 50),
-        Triple("Series\nCollector", "🗂", shows >= 100),
-        Triple("Critic", "⭐", rated >= 10),
-        Triple("Reviewer", "✍", rated >= 100),
-        Triple("Favourites", "❤", favs >= 1),
-        Triple("List\nMaker", "☰", lists >= 1),
-        Triple("Marathon", "🏃", best >= 7),
-        Triple("Streak\nMaster", "🔥", best >= 15),
-        Triple("Time\nSpent", "◷", episodes + movies >= 500),
-        Triple("Legend", "👑", episodes >= 5000),
-    )
-}
-
-fun achievementsUnlocked(store: Store): Int = achievementItems(store).count { it.third }
