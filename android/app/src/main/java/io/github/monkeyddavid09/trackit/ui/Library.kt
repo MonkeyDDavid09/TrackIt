@@ -269,6 +269,9 @@ fun LibraryScreen(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Starfield(Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize()) {
+            // Solid sticky header: list content scrolls below Movies/Shows/
+            // Lists + sub-tabs, never under/through them (alpha6).
+            Column(Modifier.fillMaxWidth().background(Color(0xFF0A1428))) {
             Spacer(Modifier.height(52.dp))
             // Big top tabs
             Row(
@@ -291,6 +294,8 @@ fun LibraryScreen(
             Spacer(Modifier.height(18.dp))
             if (top == 1) SubTabs(showTabs, showTab) { showTab = it }
             else SubTabs(movieTabs, movieTab) { movieTab = it }
+            Spacer(Modifier.height(6.dp))
+            }
 
             AnimatedContent(
                 targetState = top to if (top == 1) showTab else movieTab,
@@ -341,18 +346,10 @@ fun LibraryScreen(
 
 @Composable
 private fun WatchingList(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit) {
-    // Recompose when progress lands; exclude dropped, include caught-up
-    // returning shows (they have a next episode still to air).
+    // Recompose when progress lands.
     @Suppress("UNUSED_EXPRESSION") store.progressVersion
-    val droppedKeys = store.droppedShows.map { it.key }.toSet() + store.droppedKeys
-    val inProgress = store.watchedShows.filter { show ->
-        show.key !in droppedKeys && show.watchedEps > 0 && (
-            show.totalEps == 0 || show.watchedEps < show.totalEps ||
-                show.nextEpisode != null ||
-                show.status in setOf("returning series", "in production", "planned")
-            )
-    }.filter { !store.hideCaughtUp || it.totalEps == 0 || it.watchedEps < it.totalEps }
-        .sortedByDescending { it.lastWatchedAt ?: "" }
+    // Watching = aired unwatched remaining only; caught-up excluded (alpha6).
+    val inProgress = store.inProgressShows()
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 144.dp),
