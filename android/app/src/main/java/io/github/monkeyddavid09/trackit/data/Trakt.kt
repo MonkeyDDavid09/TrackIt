@@ -129,7 +129,7 @@ class TraktClient(private val secure: SecureStore) {
             .header("Content-Type", "application/json")
             .header("trakt-api-version", "2")
             .header("trakt-api-key", TraktConfig.CLIENT_ID)
-            .header("User-Agent", "TrackIt/2.0.0-alpha2 (Android)")
+            .header("User-Agent", "TrackIt/2.0.0-alpha3 (Android)")
         if (auth) accessToken?.let { builder.header("Authorization", "Bearer $it") }
         when (method) {
             "POST" -> builder.post((body?.toString() ?: "{}").toRequestBody("application/json".toMediaType()))

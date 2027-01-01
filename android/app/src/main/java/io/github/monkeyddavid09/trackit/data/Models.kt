@@ -27,10 +27,10 @@ data class MediaItem(
     val homepage: String? = null,
     val language: String? = null,
     val country: String? = null,
-    val poster: String? = null,
-    val fanart: String? = null,
-    val thumb: String? = null,
-    val logo: String? = null,
+    var poster: String? = null,
+    var fanart: String? = null,
+    var thumb: String? = null,
+    var logo: String? = null,
     var userRating: Int = 0,
     var watched: Boolean = false,
     var plays: Int = 0, var watchers: Int = 0,
@@ -70,8 +70,8 @@ data class PersonItem(val name: String, val role: String, val headshot: String? 
 
 data class HistoryEntry(
     val watchedAt: String, val type: String, val traktId: Long,
-    val title: String, val year: Int? = null, val poster: String? = null,
-    val thumb: String? = null, val season: Int? = null, val episode: Int? = null,
+    val title: String, val year: Int? = null, var poster: String? = null,
+    var thumb: String? = null, val season: Int? = null, val episode: Int? = null,
     val episodeTitle: String? = null, val runtime: Int = 0,
     val genres: List<String> = emptyList(),
 )

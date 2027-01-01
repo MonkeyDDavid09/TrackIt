@@ -81,10 +81,28 @@ fun currentStreak(store: Store): Int {
     return streak
 }
 
+fun bestStreak(store: Store): Int {
+    val days = store.history.mapNotNull {
+        runCatching {
+            OffsetDateTime.parse(it.watchedAt).atZoneSameInstant(ZoneId.systemDefault()).toLocalDate()
+        }.getOrNull()
+    }.toSet().sorted()
+    var best = 0; var run = 0; var prev: LocalDate? = null
+    for (d in days) {
+        run = if (prev != null && d == prev!!.plusDays(1)) run + 1 else 1
+        if (run > best) best = run
+        prev = d
+    }
+    return best
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ProfileScreen(
     store: Store, onOpen: (MediaItem) -> Unit,
     onSettings: () -> Unit, onStats: () -> Unit,
+    onSeeAll: (String, String) -> Unit = { _, _ -> },
+    onYearReview: () -> Unit = {},
 ) {
     val profile = store.profile
     var tab by remember { mutableStateOf(0) }
@@ -130,23 +148,23 @@ fun ProfileScreen(
                         Modifier.clip(RoundedCornerShape(999.dp)).background(C.Card2)
                             .padding(horizontal = 20.dp, vertical = 11.dp)
                     ) {
-                        Text("Edit profile", color = Color.White, fontSize = 15.sp, maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
+                        Text("Edit profile", color = Color.White, fontSize = 13.sp, maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
                     profile?.name?.ifBlank { profile.username } ?: "TrackIt",
-                    color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("@${profile?.username ?: ""}", color = C.Muted, fontSize = 17.sp)
+                    Text("@${profile?.username ?: ""}", color = C.Muted, fontSize = 15.sp)
                     Spacer(Modifier.width(10.dp))
                     Box(
                         Modifier.clip(RoundedCornerShape(6.dp)).background(C.Pink)
                             .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
-                        Text("✓+", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("✓+", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -163,7 +181,7 @@ fun ProfileScreen(
                                 pop()
                                 append(" $label")
                             },
-                            color = C.Muted, fontSize = 15.sp, maxLines = 1, softWrap = false,
+                            color = C.Muted, fontSize = 13.sp, maxLines = 1, softWrap = false,
                         )
                     }
                 }
@@ -175,10 +193,10 @@ fun ProfileScreen(
                                 DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
                             )
                         }.getOrDefault("")
-                        Text("▦ Joined $joined", color = C.Muted, fontSize = 15.sp)
+                        Text("▦ Joined $joined", color = C.Muted, fontSize = 13.sp)
                     }
                     profile?.location?.let {
-                        Text("◎ $it", color = C.Muted, fontSize = 15.sp)
+                        Text("◎ $it", color = C.Muted, fontSize = 13.sp)
                     }
                 }
                 Spacer(Modifier.height(18.dp))
@@ -191,13 +209,13 @@ fun ProfileScreen(
                 }
                 Spacer(Modifier.height(18.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🔥", fontSize = 30.sp)
+                    Text("🔥", fontSize = 24.sp)
                     Spacer(Modifier.width(12.dp))
-                    Text("${currentStreak(store)}", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    Text("${currentStreak(store)}", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(8.dp))
                     Column {
-                        Text("day", color = C.Muted, fontSize = 15.sp)
-                        Text("streak", color = C.Muted, fontSize = 15.sp)
+                        Text("day", color = C.Muted, fontSize = 13.sp)
+                        Text("streak", color = C.Muted, fontSize = 13.sp)
                     }
                     Spacer(Modifier.weight(1f))
                     // week dots
@@ -224,7 +242,7 @@ fun ProfileScreen(
                         }
                     }
                     Spacer(Modifier.width(10.dp))
-                    Text("›", color = C.Muted, fontSize = 22.sp)
+                    Text("›", color = C.Muted, fontSize = 18.sp)
                 }
                 Spacer(Modifier.height(18.dp))
                 Box(Modifier.fillMaxWidth().height(1.dp).background(C.Line))
@@ -233,11 +251,11 @@ fun ProfileScreen(
                     Modifier.fillMaxWidth().clickable { onStats() },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("◷", color = C.Muted, fontSize = 36.sp)
+                    Text("◷", color = C.Muted, fontSize = 29.sp)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(fmtDuration(weekMinutes), color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
-                        Text("This week", color = C.Muted, fontSize = 15.sp)
+                        Text(fmtDuration(weekMinutes), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Text("This week", color = C.Muted, fontSize = 13.sp)
                     }
                     // mini bars last 7 days
                     val perDay = (6 downTo 0).map { back ->
@@ -264,7 +282,7 @@ fun ProfileScreen(
                         }
                     }
                     Spacer(Modifier.width(12.dp))
-                    Text("›", color = C.Muted, fontSize = 22.sp)
+                    Text("›", color = C.Muted, fontSize = 18.sp)
                 }
                 Spacer(Modifier.height(22.dp))
                 // SEASON banner
@@ -275,36 +293,36 @@ fun ProfileScreen(
                                 listOf(Color(0xFF8E2A1E), Color(0xFF8A6D1F), Color(0xFF1E4A7A))
                             )
                         )
-                        .clickable { onStats() }
+                        .clickable { onYearReview() }
                         .padding(20.dp)
                 ) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("SEASON", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
+                            Text("SEASON", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black)
                             Spacer(Modifier.width(12.dp))
                             Box(
                                 Modifier.clip(RoundedCornerShape(999.dp)).background(Color.White)
                                     .padding(horizontal = 12.dp, vertical = 5.dp)
                             ) {
-                                Text("✦ NEW", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("✦ NEW", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "Your ${LocalDate.now().year - 1} in movies and TV",
-                            color = Color.White.copy(alpha = 0.9f), fontSize = 16.sp,
+                            color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp,
                         )
                     }
                     Column(modifier = Modifier.align(Alignment.CenterEnd)) {
                         Text(
                             "${(LocalDate.now().year - 1) / 100}",
-                            color = Color.White.copy(alpha = 0.85f), fontSize = 22.sp,
-                            fontWeight = FontWeight.Black, lineHeight = 22.sp,
+                            color = Color.White.copy(alpha = 0.85f), fontSize = 18.sp,
+                            fontWeight = FontWeight.Black, lineHeight = 18.sp,
                         )
                         Text(
                             "%02d".format((LocalDate.now().year - 1) % 100),
-                            color = Color.White.copy(alpha = 0.85f), fontSize = 22.sp,
-                            fontWeight = FontWeight.Black, lineHeight = 22.sp,
+                            color = Color.White.copy(alpha = 0.85f), fontSize = 18.sp,
+                            fontWeight = FontWeight.Black, lineHeight = 18.sp,
                         )
                     }
                 }
@@ -321,26 +339,30 @@ fun ProfileScreen(
                 }
                 Spacer(Modifier.height(16.dp))
                 Row(
-                    Modifier.fillMaxWidth().clickable { onStats() },
+                    Modifier.fillMaxWidth().clickable { tab = 1 },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("🏅 Achievements  ⌄", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("${achievementsUnlocked(store)} of 18  ›", color = C.Muted, fontSize = 16.sp)
+                    Text("🏅 Achievements  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("${achievementsUnlocked(store)} of 18  ›", color = C.Muted, fontSize = 14.sp)
                 }
             }
             Spacer(Modifier.height(18.dp))
-            // profile tabs (scrollable)
+        }
+        // Sticky tab bar: solid background so content never overlaps it.
+        stickyHeader {
             LazyRow(
+                modifier = Modifier.fillMaxWidth().background(Color.Black)
+                    .padding(top = 8.dp, bottom = 2.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(26.dp),
             ) {
                 items(tabs.size) { i ->
                     Column(
-                        Modifier.clickable { tab = i },
+                        Modifier.clickable { if (i == 0) onStats() else tab = i },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            tabs[i], fontSize = 17.sp,
+                            tabs[i], fontSize = 15.sp,
                             color = if (tab == i) Color.White else C.Muted,
                             fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal,
                         )
@@ -353,23 +375,30 @@ fun ProfileScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
         }
+        item { Spacer(Modifier.height(8.dp)) }
 
         when (tab) {
-            0 -> item { StatisticsPreview(store, onStats) }
-            1 -> item { AchievementsSection(store) }
-            2 -> item { RatingsSection(store) }
-            3 -> {
-                item { WatchHistorySection(store, onOpen) }
-                item { WatchedRails(store, onOpen) }
+            0 -> {
+                // Reference profile scroll: achievements, ratings, history, rails.
+                // Tapping the Statistics tab itself opens Detailed Statistics.
+                item { AchievementsSection(store, onSeeAll) }
+                item { RatingsSection(store, onSeeAll) }
+                item { WatchHistorySection(store, onOpen, onSeeAll) }
+                item { WatchedRails(store, onOpen, onSeeAll) }
             }
-            4 -> item { WatchedRails(store, onOpen) }
+            1 -> item { AchievementsSection(store, onSeeAll) }
+            2 -> item { RatingsSection(store, onSeeAll) }
+            3 -> {
+                item { WatchHistorySection(store, onOpen, onSeeAll) }
+                item { WatchedRails(store, onOpen, onSeeAll) }
+            }
+            4 -> item { WatchedRails(store, onOpen, onSeeAll) }
             5 -> item {
-                PosterRail(store, "Watchlist", store.watchlistMovies + store.watchlistShows, onOpen)
+                PosterRail(store, "Watchlist", store.watchlistMovies + store.watchlistShows, onOpen, onSeeAll = { onSeeAll("watchlist", "Watchlist") })
             }
             else -> item {
-                PosterRail(store, "Favourites", store.favoriteMovies + store.favoriteShows, onOpen)
+                PosterRail(store, "Favourites", store.favoriteMovies + store.favoriteShows, onOpen, onSeeAll = { onSeeAll("favourites", "Favourites") })
             }
         }
     }
@@ -382,9 +411,9 @@ private fun StatCard(label: String, value: String) {
             .border(1.dp, C.Line, RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 14.dp)
     ) {
-        Text(label, color = C.Muted, fontSize = 14.sp, maxLines = 1, softWrap = false)
+        Text(label, color = C.Muted, fontSize = 13.sp, maxLines = 1, softWrap = false)
         Spacer(Modifier.height(4.dp))
-        Text(value, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Text(value, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
     }
 }
 
@@ -398,14 +427,14 @@ private fun StatisticsPreview(store: Store, onStats: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Detailed Statistics", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Detailed Statistics", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Total watch time ${fmtDurationLong(minutesOf(store))}",
-                    color = C.Muted, fontSize = 15.sp,
+                    color = C.Muted, fontSize = 13.sp,
                 )
             }
-            Text("›", color = C.Muted, fontSize = 26.sp)
+            Text("›", color = C.Muted, fontSize = 21.sp)
         }
     }
     RatingsSection(store)
@@ -413,33 +442,8 @@ private fun StatisticsPreview(store: Store, onStats: () -> Unit) {
 }
 
 @Composable
-fun AchievementsSection(store: Store) {
-    val episodes = store.history.count { it.type == "episode" }
-    val movies = store.watchedMovies.size
-    val shows = store.watchedShows.size
-    val rated = store.ratingsCount
-    val favs = store.favoriteMovies.size + store.favoriteShows.size
-    val lists = store.lists.size
-    val all = listOf(
-        Triple("First\nPlay", "▶", store.history.isNotEmpty()),
-        Triple("Month by\nMonth", "▦", episodes >= 30),
-        Triple("Century\nClub", "💯", episodes >= 100),
-        Triple("Thousand\nEpisodes", "🏆", episodes >= 1000),
-        Triple("Movie\nNight", "🎬", movies >= 10),
-        Triple("Cinephile", "🎞", movies >= 100),
-        Triple("Film\nLibrary", "🎥", movies >= 500),
-        Triple("Show\nStarter", "📺", shows >= 10),
-        Triple("Binge\nWatcher", "🍿", shows >= 50),
-        Triple("Series\nCollector", "🗂", shows >= 100),
-        Triple("Critic", "⭐", rated >= 10),
-        Triple("Reviewer", "✍", rated >= 100),
-        Triple("Favourites", "❤", favs >= 1),
-        Triple("List\nMaker", "☰", lists >= 1),
-        Triple("Marathon", "🏃", currentStreak(store) >= 7),
-        Triple("Streak\nMaster", "🔥", currentStreak(store) >= 30),
-        Triple("Time\nSpent", "◷", episodes + movies >= 500),
-        Triple("Legend", "👑", episodes >= 5000),
-    )
+fun AchievementsSection(store: Store, onSeeAll: (String, String) -> Unit = { _, _ -> }) {
+    val all = achievementItems(store)
     val unlocked = all.count { it.third }
     val achievements = all
     Column(Modifier.padding(top = 14.dp)) {
@@ -447,8 +451,9 @@ fun AchievementsSection(store: Store) {
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("🏅 Achievements  ⌄", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("$unlocked of 18  ›", color = C.Muted, fontSize = 16.sp)
+            Text("🏅 Achievements  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("$unlocked of 18  ›", color = C.Muted, fontSize = 14.sp,
+                modifier = Modifier.clickable { onSeeAll("achievements", "Achievements") })
         }
         Spacer(Modifier.height(18.dp))
         LazyRow(
@@ -467,10 +472,10 @@ fun AchievementsSection(store: Store) {
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(icon, fontSize = 34.sp)
+                        Text(icon, fontSize = 28.sp)
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text(label, color = if (done) Color.White else C.Muted, fontSize = 15.sp, lineHeight = 19.sp)
+                    Text(label, color = if (done) Color.White else C.Muted, fontSize = 13.sp, lineHeight = 16.sp)
                 }
             }
         }
@@ -478,14 +483,15 @@ fun AchievementsSection(store: Store) {
 }
 
 @Composable
-fun RatingsSection(store: Store) {
+fun RatingsSection(store: Store, onSeeAll: (String, String) -> Unit = { _, _ -> }) {
     val rated = (store.watchedMovies + store.watchedShows)
         .map { store.ratingOf(it) }.filter { it > 0 }
     val counts = (1..10).map { r -> rated.count { it == r } }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Ratings", color = C.Muted, fontSize = 17.sp, modifier = Modifier.weight(1f))
-            Text("${rated.size} total  ›", color = C.Muted, fontSize = 16.sp)
+            Text("Ratings", color = C.Muted, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text("${store.ratingsCount} total  ›", color = C.Muted, fontSize = 14.sp,
+                modifier = Modifier.clickable { onSeeAll("ratings", "Ratings") })
         }
         Spacer(Modifier.height(14.dp))
         Histogram(counts, (1..10).map { "$it" })
@@ -493,14 +499,15 @@ fun RatingsSection(store: Store) {
 }
 
 @Composable
-fun WatchHistorySection(store: Store, onOpen: (MediaItem) -> Unit) {
+fun WatchHistorySection(store: Store, onOpen: (MediaItem) -> Unit, onSeeAll: (String, String) -> Unit = { _, _ -> }) {
     Column(Modifier.padding(top = 8.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("◷ Watch History  ⌄", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("See all  ›", color = C.Muted, fontSize = 16.sp)
+            Text("◷ Watch History  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("See all  ›", color = C.Muted, fontSize = 14.sp,
+                modifier = Modifier.clickable { onSeeAll("history", "Watch History") })
         }
         Spacer(Modifier.height(16.dp))
         LazyRow(
@@ -524,11 +531,11 @@ fun WatchHistorySection(store: Store, onOpen: (MediaItem) -> Unit) {
                         )
                     )
                     Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                        Text(h.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(h.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         if (h.season != null && h.episode != null) {
                             Text(
                                 "S%02dE%02d".format(h.season, h.episode),
-                                color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp,
+                                color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp,
                             )
                         }
                     }
@@ -539,15 +546,16 @@ fun WatchHistorySection(store: Store, onOpen: (MediaItem) -> Unit) {
 }
 
 @Composable
-fun WatchedRails(store: Store, onOpen: (MediaItem) -> Unit) {
+fun WatchedRails(store: Store, onOpen: (MediaItem) -> Unit, onSeeAll: (String, String) -> Unit = { _, _ -> }) {
     var seg by remember { mutableStateOf(1) }
     Column(Modifier.padding(top = 22.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("▭ Watched  ⌄", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("See all  ›", color = C.Muted, fontSize = 16.sp)
+            Text("▭ Watched  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("See all  ›", color = C.Muted, fontSize = 14.sp,
+                modifier = Modifier.clickable { onSeeAll("watched", "Watched") })
         }
         Spacer(Modifier.height(14.dp))
         Segmented(
@@ -561,24 +569,43 @@ fun WatchedRails(store: Store, onOpen: (MediaItem) -> Unit) {
                 .sortedByDescending { it.lastWatchedAt ?: "" }.take(20)
         }
         PosterRail(store, "", items, onOpen)
-        PosterRail(store, "Watchlist", store.watchlistMovies + store.watchlistShows, onOpen)
-        PosterRail(store, "♥ Favourites", store.favoriteMovies + store.favoriteShows, onOpen)
+        PosterRail(store, "Watchlist", store.watchlistMovies + store.watchlistShows, onOpen,
+            onSeeAll = { onSeeAll("watchlist", "Watchlist") })
+        PosterRail(store, "♥ Favourites", store.favoriteMovies + store.favoriteShows, onOpen,
+            onSeeAll = { onSeeAll("favourites", "Favourites") })
     }
 }
 
 
-fun achievementsUnlocked(store: Store): Int {
+/** Our own achievement thresholds (not Cinopsys'); tuned to library size. */
+fun achievementItems(store: Store): List<Triple<String, String, Boolean>> {
     val episodes = store.history.count { it.type == "episode" }
     val movies = store.watchedMovies.size
     val shows = store.watchedShows.size
+    val rated = store.ratingsCount
+    val favs = store.favoriteMovies.size + store.favoriteShows.size
+    val lists = store.lists.size
+    val best = bestStreak(store)
     return listOf(
-        store.history.isNotEmpty(), episodes >= 30, episodes >= 100, episodes >= 1000,
-        movies >= 10, movies >= 100, movies >= 500,
-        shows >= 10, shows >= 50, shows >= 100,
-        store.ratingsCount >= 10, store.ratingsCount >= 100,
-        store.favoriteMovies.size + store.favoriteShows.size >= 1,
-        store.lists.size >= 1,
-        currentStreak(store) >= 7, currentStreak(store) >= 30,
-        episodes + movies >= 500, episodes >= 5000,
-    ).count { it }
+        Triple("First\nPlay", "▶", store.history.isNotEmpty()),
+        Triple("Month by\nMonth", "▦", episodes >= 30),
+        Triple("Century\nClub", "💯", episodes >= 100),
+        Triple("Thousand\nEpisodes", "🏆", episodes >= 1000),
+        Triple("Movie\nNight", "🎬", movies >= 10),
+        Triple("Cinephile", "🎞", movies >= 100),
+        Triple("Film\nLibrary", "🎥", movies >= 500),
+        Triple("Show\nStarter", "📺", shows >= 10),
+        Triple("Binge\nWatcher", "🍿", shows >= 50),
+        Triple("Series\nCollector", "🗂", shows >= 100),
+        Triple("Critic", "⭐", rated >= 10),
+        Triple("Reviewer", "✍", rated >= 100),
+        Triple("Favourites", "❤", favs >= 1),
+        Triple("List\nMaker", "☰", lists >= 1),
+        Triple("Marathon", "🏃", best >= 7),
+        Triple("Streak\nMaster", "🔥", best >= 15),
+        Triple("Time\nSpent", "◷", episodes + movies >= 500),
+        Triple("Legend", "👑", episodes >= 5000),
+    )
 }
+
+fun achievementsUnlocked(store: Store): Int = achievementItems(store).count { it.third }

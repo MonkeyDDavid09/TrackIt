@@ -66,6 +66,8 @@ import io.github.monkeyddavid09.trackit.ui.ListsScreen
 import io.github.monkeyddavid09.trackit.ui.LoginScreen
 import io.github.monkeyddavid09.trackit.ui.ProfileScreen
 import io.github.monkeyddavid09.trackit.ui.SearchScreen
+import io.github.monkeyddavid09.trackit.ui.SeeAllScreen
+import io.github.monkeyddavid09.trackit.ui.YearReviewScreen
 import io.github.monkeyddavid09.trackit.ui.SettingsScreen
 import io.github.monkeyddavid09.trackit.ui.StatsScreen
 
@@ -77,6 +79,8 @@ sealed interface Screen {
     data object Lists : Screen
     data object Settings : Screen
     data object Stats : Screen
+    data object YearReview : Screen
+    data class SeeAll(val kind: String, val title: String) : Screen
     data class Detail(val item: MediaItem) : Screen
     data class ListDetail(val list: TraktList) : Screen
 }
@@ -148,8 +152,9 @@ fun TrackItApp() {
         return
     }
 
-    val showNav = screen !is Screen.Detail && screen !is Screen.Settings &&
-        screen !is Screen.Stats && screen !is Screen.ListDetail
+    // Bottom bar only on top-level tabs; pushed screens hide it (reference).
+    val showNav = screen is Screen.Home || screen is Screen.Library ||
+        screen is Screen.Search || screen is Screen.Profile || screen is Screen.Lists
 
     BackHandler(enabled = backStack.isNotEmpty() || !showNav) { back() }
 
@@ -173,6 +178,7 @@ fun TrackItApp() {
                         store,
                         onOpen = { navigate(Screen.Detail(it)) },
                         onSearch = { tab(Screen.Search) },
+                        onSeeAll = { kind, title -> navigate(Screen.SeeAll(kind, title)) },
                     )
                     Screen.Library -> LibraryScreen(
                         store,
@@ -186,6 +192,8 @@ fun TrackItApp() {
                         onOpen = { navigate(Screen.Detail(it)) },
                         onSettings = { navigate(Screen.Settings) },
                         onStats = { navigate(Screen.Stats) },
+                        onSeeAll = { kind, title -> navigate(Screen.SeeAll(kind, title)) },
+                        onYearReview = { navigate(Screen.YearReview) },
                     )
                     Screen.Lists -> ListsScreen(store) { navigate(Screen.ListDetail(it)) }
                     Screen.Settings -> SettingsScreen(
@@ -197,6 +205,17 @@ fun TrackItApp() {
                         store,
                         onBack = { back() },
                         onOpen = { navigate(Screen.Detail(it)) },
+                        onSeeAll = { kind, title -> navigate(Screen.SeeAll(kind, title)) },
+                    )
+                    Screen.YearReview -> YearReviewScreen(
+                        store,
+                        onBack = { back() },
+                        onOpen = { navigate(Screen.Detail(it)) },
+                    )
+                    is Screen.SeeAll -> SeeAllScreen(
+                        store, current.title, current.kind,
+                        onOpen = { navigate(Screen.Detail(it)) },
+                        onBack = { back() },
                     )
                     is Screen.Detail -> DetailScreen(
                         store, current.item,
@@ -216,7 +235,7 @@ fun TrackItApp() {
                     Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    ColumnLoading()
+                    ColumnLoading(store.syncStatus)
                 }
             }
 
@@ -235,13 +254,15 @@ fun TrackItApp() {
 }
 
 @Composable
-private fun ColumnLoading() {
+private fun ColumnLoading(status: String? = null) {
     androidx.compose.foundation.layout.Column(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         androidx.compose.material3.CircularProgressIndicator(color = C.Accent)
         Spacer(Modifier.height(16.dp))
-        Text("Loading your library...", color = Color.White, fontSize = 16.sp)
+        Text(status ?: "Loading your library...", color = Color.White, fontSize = 14.sp)
+        Spacer(Modifier.height(6.dp))
+        Text("First sync fetches your full Trakt library", color = C.Muted, fontSize = 12.sp)
     }
 }
 
@@ -300,7 +321,7 @@ fun BottomPill(
                                             store.profile?.name?.firstOrNull()?.uppercase()
                                                 ?: store.profile?.username?.firstOrNull()?.uppercase()
                                                 ?: "?",
-                                            color = Color.White, fontSize = 15.sp,
+                                            color = Color.White, fontSize = 13.sp,
                                         )
                                     }
                                 } else {

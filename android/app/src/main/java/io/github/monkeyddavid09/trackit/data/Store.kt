@@ -28,6 +28,8 @@ class Store(context: Context) {
     var loggedIn by mutableStateOf(trakt.isLoggedIn)
     var loading by mutableStateOf(false)
     var loaded by mutableStateOf(false)
+    var syncStatus by mutableStateOf<String?>(null)
+    var imagesVersion by mutableStateOf(0)
     var error by mutableStateOf<String?>(null)
     var profile by mutableStateOf<UserProfile?>(null)
 
@@ -170,6 +172,49 @@ class Store(context: Context) {
     private suspend fun cachedArray(path: String, force: Boolean): List<com.google.gson.JsonElement> =
         (cachedGet(path, force) as? JsonArray)?.toList() ?: emptyList()
 
+    /**
+     * Fetch EVERY page of a Trakt list endpoint (limit=1000/page, following
+     * X-Pagination-Page-Count). Alpha2 fetched page 1 only, so totals were
+     * capped at Trakt's default page size. Combined result is Room-cached.
+     * [path] must not contain page/limit params.
+     */
+    private suspend fun pagedArray(
+        path: String, force: Boolean, label: String,
+    ): List<com.google.gson.JsonElement> {
+        val cacheKey = "paged:$path"
+        if (!force) {
+            val hit = withContext(Dispatchers.IO) { db.cacheDao().get(cacheKey) }
+            if (hit != null && System.currentTimeMillis() - hit.updatedAt < 6 * 3600_000L) {
+                val arr = runCatching {
+                    com.google.gson.JsonParser.parseString(hit.json) as? JsonArray
+                }.getOrNull()
+                if (arr != null) return arr.toList()
+            }
+        }
+        val sep = if (path.contains('?')) "&" else "?"
+        val all = JsonArray()
+        var page = 1
+        var pageCount = 1
+        while (page <= pageCount && page <= 30) {
+            syncStatus = "Syncing $label" + if (pageCount > 1) " ($page of $pageCount)" else ""
+            val res = trakt.request("GET", "$path${sep}limit=1000&page=$page")
+            val arr = res.body as? JsonArray ?: break
+            arr.forEach { all.add(it) }
+            pageCount = res.headers.entries
+                .firstOrNull { it.key.equals("x-pagination-page-count", true) }
+                ?.value?.toIntOrNull() ?: if (arr.size() >= 1000) page + 1 else page
+            if (arr.size() == 0) break
+            page++
+        }
+        // Only cache a complete fetch; never cache a partial page run.
+        if (all.size() > 0 && page > pageCount) {
+            withContext(Dispatchers.IO) {
+                db.cacheDao().put(CacheEntity(cacheKey, all.toString(), System.currentTimeMillis()))
+            }
+        }
+        return all.toList()
+    }
+
     fun loadAll(force: Boolean = false) {
         if (loading) return
         loading = true; error = null
@@ -211,9 +256,11 @@ class Store(context: Context) {
                 }
 
                 // ratings first so rows can show user rating badges
-                val ratingJobs = listOf("movies", "shows").map { kind ->
-                    async { cachedArray("/sync/ratings/$kind?limit=1000", force) }
+                syncStatus = "Syncing ratings"
+                val ratingJobs = listOf("movies", "shows", "seasons", "episodes").map { kind ->
+                    async { pagedArray("/sync/ratings/$kind", force, "ratings") }
                 }
+                ratings.clear()
                 ratingJobs.awaitAll().forEach { arr ->
                     arr.forEach { el ->
                         val o = el as? JsonObject ?: return@forEach
@@ -225,13 +272,13 @@ class Store(context: Context) {
                 }
                 ratingsVersion++
 
-                val wm = async { cachedArray("/sync/watched/movies?extended=full,images", force) }
-                val ws = async { cachedArray("/sync/watched/shows?extended=full,images", force) }
-                val wlm = async { cachedArray("/sync/watchlist/movies?extended=full,images", force) }
-                val wls = async { cachedArray("/sync/watchlist/shows?extended=full,images", force) }
-                val fm = async { cachedArray("/sync/favorites/movies?extended=full,images", force) }
-                val fs = async { cachedArray("/sync/favorites/shows?extended=full,images", force) }
-                val dr = async { cachedArray("/users/hidden/dropped?extended=full,images&limit=200", force) }
+                val wm = async { pagedArray("/sync/watched/movies?extended=full,images", force, "movies") }
+                val ws = async { pagedArray("/sync/watched/shows?extended=full,images", force, "shows") }
+                val wlm = async { pagedArray("/sync/watchlist/movies?extended=full,images", force, "watchlist") }
+                val wls = async { pagedArray("/sync/watchlist/shows?extended=full,images", force, "watchlist") }
+                val fm = async { pagedArray("/sync/favorites/movies?extended=full,images", force, "favourites") }
+                val fs = async { pagedArray("/sync/favorites/shows?extended=full,images", force, "favourites") }
+                val dr = async { pagedArray("/users/hidden/dropped?extended=full,images", force, "dropped") }
                 val myLists = async { cachedArray("/users/me/lists", force) }
 
                 watchedMovies.clear()
@@ -305,15 +352,20 @@ class Store(context: Context) {
                     if (it.key in watchedKeys) it.watched = true
                 }
 
-                loaded = true
-                // heavier loads after first paint
-                loadCalendar(force)
+                // History is part of first sync: totals (episodes, watch time,
+                // streak, stats) are wrong until it lands, so don't paint
+                // "final" numbers before it. Progress shows in syncStatus.
                 loadHistory(force)
+                loaded = true
+                syncStatus = null
+                loadCalendar(force)
                 loadProgress()
+                backfillPosters()
             } catch (e: Exception) {
                 error = "Could not load your library. Pull to retry."
             } finally {
                 loading = false
+                if (loaded) syncStatus = null
             }
         }
     }
@@ -350,36 +402,83 @@ class Store(context: Context) {
     }
 
     private suspend fun loadHistory(force: Boolean) {
+        val arr = pagedArray("/sync/history?extended=full,images", force, "history")
         val all = mutableListOf<HistoryEntry>()
-        var page = 1
-        while (page <= 12) {
-            val arr = cachedArray("/sync/history?extended=full,images&limit=1000&page=$page", force)
-            if (arr.isEmpty()) break
-            arr.forEach { el ->
-                val o = el as? JsonObject ?: return@forEach
-                val type = o.s("type") ?: return@forEach
-                val watchedAt = o.s("watched_at") ?: return@forEach
-                if (type == "movie") {
-                    val m = o.o("movie") ?: return@forEach
-                    val item = parseMedia("movie", m)
-                    all.add(HistoryEntry(watchedAt, type, item.traktId, item.title, item.year,
-                        item.poster, item.thumb, runtime = item.runtime, genres = item.genres))
-                } else {
-                    val m = o.o("show") ?: return@forEach
-                    val ep = o.o("episode")
-                    val item = parseMedia("show", m)
-                    all.add(HistoryEntry(watchedAt, type, item.traktId, item.title, item.year,
-                        item.poster, ep?.let { parseImages(it, "screenshot") } ?: item.fanart,
-                        season = ep.i("season"), episode = ep.i("number"),
-                        episodeTitle = ep.s("title"),
-                        runtime = ep.i("runtime").takeIf { it > 0 } ?: item.runtime,
-                        genres = item.genres))
-                }
+        arr.forEach { el ->
+            val o = el as? JsonObject ?: return@forEach
+            val type = o.s("type") ?: return@forEach
+            val watchedAt = o.s("watched_at") ?: return@forEach
+            if (type == "movie") {
+                val m = o.o("movie") ?: return@forEach
+                val item = parseMedia("movie", m)
+                all.add(HistoryEntry(watchedAt, type, item.traktId, item.title, item.year,
+                    item.poster, item.thumb, runtime = item.runtime, genres = item.genres))
+            } else {
+                val m = o.o("show") ?: return@forEach
+                val ep = o.o("episode")
+                val item = parseMedia("show", m)
+                all.add(HistoryEntry(watchedAt, type, item.traktId, item.title, item.year,
+                    item.poster, ep?.let { parseImages(it, "screenshot") } ?: item.fanart,
+                    season = ep.i("season"), episode = ep.i("number"),
+                    episodeTitle = ep.s("title"),
+                    runtime = ep.i("runtime").takeIf { it > 0 } ?: item.runtime,
+                    genres = item.genres))
             }
-            if (arr.size < 1000) break
-            page++
+        }
+        // Fill any missing history posters from the watched library.
+        val posterByKey = (watchedMovies + watchedShows).associate { it.key to it.poster }
+        all.forEach { h ->
+            if (h.poster == null) {
+                h.poster = posterByKey["${if (h.type == "movie") "movie" else "show"}:${h.traktId}"]
+            }
         }
         history.clear(); history.addAll(all.sortedByDescending { it.watchedAt })
+    }
+
+    /**
+     * Some watched/watchlist entries come back without poster images even with
+     * extended=images. Batch-fetch those titles' details and fill the gaps so
+     * rails never sit on permanent grey boxes.
+     */
+    private suspend fun backfillPosters() {
+        val allItems = watchedMovies + watchedShows + watchlistMovies + watchlistShows +
+            favoriteMovies + favoriteShows + droppedMovies + droppedShows
+        val missing = allItems.filter { it.poster.isNullOrBlank() }
+            .distinctBy { it.key }.take(240)
+        if (missing.isEmpty()) return
+        var filled = 0
+        missing.chunked(8).forEach { batch ->
+            batch.map { item ->
+                scope.async {
+                    val kind = if (item.isShow) "shows" else "movies"
+                    val obj = trakt.getObject("/$kind/${item.traktId}?extended=full,images")
+                        ?: return@async
+                    val fresh = parseMedia(item.type, obj)
+                    if (!fresh.poster.isNullOrBlank()) {
+                        allItems.filter { it.key == item.key }.forEach {
+                            it.poster = fresh.poster
+                            if (it.fanart.isNullOrBlank()) it.fanart = fresh.fanart
+                            if (it.thumb.isNullOrBlank()) it.thumb = fresh.thumb
+                        }
+                        filled++
+                    }
+                }
+            }.awaitAll()
+        }
+        if (filled > 0) {
+            val posterByKey = allItems.associate { it.key to it.poster }
+            history.forEach { h ->
+                if (h.poster == null) {
+                    h.poster = posterByKey["${if (h.type == "movie") "movie" else "show"}:${h.traktId}"]
+                }
+            }
+            imagesVersion++
+            // Nudge snapshot lists so rails recompose with the new posters.
+            listOf(watchedMovies, watchedShows, watchlistMovies, watchlistShows,
+                favoriteMovies, favoriteShows).forEach { list ->
+                val copy = list.toList(); list.clear(); list.addAll(copy)
+            }
+        }
     }
 
     /** Next-episode progress for in-progress shows. */

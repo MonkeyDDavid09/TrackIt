@@ -29,6 +29,8 @@ import io.github.monkeyddavid09.trackit.ui.LibraryScreen
 import io.github.monkeyddavid09.trackit.ui.LoginScreen
 import io.github.monkeyddavid09.trackit.ui.ProfileScreen
 import io.github.monkeyddavid09.trackit.ui.SearchScreen
+import io.github.monkeyddavid09.trackit.ui.SeeAllScreen
+import io.github.monkeyddavid09.trackit.ui.YearReviewScreen
 import io.github.monkeyddavid09.trackit.ui.SettingsScreen
 import io.github.monkeyddavid09.trackit.ui.StatsScreen
 import org.junit.Rule
@@ -86,12 +88,25 @@ class ScreenshotTest {
             Store(context).apply {
                 loggedIn = true; loaded = true
                 profile = UserProfile("dr_example", "Example", null, "2026-10-01T00:00:00.000Z", "India")
+                // Full-size seed matching Rohit's real totals: 606 movies,
+                // 141 shows, 6,098 episodes.
                 watchedShows.addAll(listOf(show("12 Monkeys", 1), show("Black Clover", 2, 8.5), show("The Further Mis-Adventures of the Time Travellers", 3, 8.8)))
+                for (i in 4..141) {
+                    watchedShows.add(show("A Very Long Show Title Number $i", i.toLong(), 7.5).apply {
+                        userRating = if (i % 3 == 0) 8 else 0
+                        watchedEps = 40; totalEps = 40
+                    })
+                }
                 watchedMovies.addAll(listOf(movie("The Chaser", 10), movie("Avengers: Doomsday", 11)))
+                for (i in 12..615) {
+                    watchedMovies.add(movie("An Extremely Long Movie Title That Wraps $i", i.toLong()).apply {
+                        userRating = if (i % 2 == 0) 7 else 0
+                    })
+                }
                 watchlistMovies.add(movie("The Chaser", 10).apply { watched = false })
                 favoriteShows.add(show("Black Clover", 2))
-                trendingShows.addAll(watchedShows)
-                trendingMovies.addAll(watchedMovies)
+                trendingShows.addAll(watchedShows.take(10))
+                trendingMovies.addAll(watchedMovies.take(10))
                 trendingShows.forEach { it.watchers = 8800 }
                 trendingMovies.forEach { it.watchers = 3900 }
                 val today = LocalDate.now()
@@ -102,17 +117,28 @@ class ScreenshotTest {
                         firstAired = today.plusDays(1).toString() + "T10:00:00.000Z",
                     )
                 )
-                repeat(60) { i ->
+                for (i in 0 until 6098) {
                     history.add(
                         HistoryEntry(
-                            watchedAt = today.minusDays((i % 30).toLong()).toString() + "T12:00:00.000Z",
-                            type = if (i % 5 == 0) "movie" else "episode",
-                            traktId = (i % 3 + 1).toLong(), title = "12 Monkeys",
+                            watchedAt = today.minusDays((i % 700).toLong()).toString() + "T12:00:00.000Z",
+                            type = "episode",
+                            traktId = (i % 141 + 1).toLong(), title = "12 Monkeys",
                             year = 2015, season = 2, episode = i % 13 + 1,
-                            runtime = 45, genres = listOf("drama"),
+                            runtime = 43, genres = listOf("drama"),
                         )
                     )
                 }
+                for (i in 0 until 606) {
+                    history.add(
+                        HistoryEntry(
+                            watchedAt = today.minusDays((i % 700).toLong()).toString() + "T18:00:00.000Z",
+                            type = "movie",
+                            traktId = (i + 10).toLong(), title = "The Chaser",
+                            year = 2008, runtime = 125, genres = listOf("crime", "thriller"),
+                        )
+                    )
+                }
+                history.sortByDescending { it.watchedAt }
             }
         }
     }
@@ -282,5 +308,33 @@ class ScreenshotTest {
             }
         }
         shot("11-logged-out-login")
+    }
+
+    @Test
+    fun capture_seeAll() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    SeeAllScreen(store, "Watched", "watched", onOpen = {}, onBack = {})
+                }
+            }
+        }
+        shot("12-see-all-watched")
+    }
+
+    @Test
+    fun capture_yearReview() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    YearReviewScreen(store, onBack = {}, onOpen = {})
+                }
+            }
+        }
+        shot("13-year-review")
     }
 }

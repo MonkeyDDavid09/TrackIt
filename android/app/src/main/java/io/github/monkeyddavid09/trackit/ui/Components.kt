@@ -115,7 +115,7 @@ fun RatingBadge(rating: Int, modifier: Modifier = Modifier) {
         modifier.size(24.dp).clip(CircleShape).background(C.BlueBadge),
         contentAlignment = Alignment.Center,
     ) {
-        Text("$rating", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text("$rating", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -161,7 +161,7 @@ fun BookmarkBadge(modifier: Modifier = Modifier) {
 
 /** Pink Trakt-style rating: pink rounded square with white check + value. */
 @Composable
-fun TraktRating(value: Double, modifier: Modifier = Modifier, fontSize: Int = 15) {
+fun TraktRating(value: Double, modifier: Modifier = Modifier, fontSize: Int = 13) {
     if (value <= 0) return
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(
@@ -186,7 +186,7 @@ fun PosterWithBadges(
     showBookmark: Boolean = false, showHeart: Boolean = false,
 ) {
     Box(Modifier.size(width.dp, height.dp)) {
-        Poster(item.poster, Modifier.fillMaxSize(), radius = 10)
+        Poster(item.poster ?: item.thumb ?: item.fanart, Modifier.fillMaxSize(), radius = 10)
         Row(
             Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp),
             horizontalArrangement = Arrangement.spacedBy((-6).dp),
@@ -266,10 +266,10 @@ fun SectionHeader(title: String, count: Int? = null, modifier: Modifier = Modifi
     ) {
         Text(
             if (count != null) "$title ($count)" else title,
-            color = C.Muted, fontSize = 21.sp, fontWeight = FontWeight.SemiBold,
+            color = C.Muted, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
-        Text("⌄", color = C.Muted, fontSize = 20.sp)
+        Text("⌄", color = C.Muted, fontSize = 17.sp)
     }
 }
 
@@ -286,10 +286,10 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
             Box(
                 Modifier.clip(RoundedCornerShape(999.dp)).background(bg)
                     .clickable { onSelect(i) }
-                    .padding(horizontal = 22.dp, vertical = 9.dp),
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
             ) {
                 Text(
-                    label, fontSize = 16.sp,
+                    label, fontSize = 14.sp,
                     color = if (i == selected) Color.White else C.Muted,
                     fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Normal,
                 )
@@ -319,7 +319,7 @@ fun SubTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    label, fontSize = 17.sp, maxLines = 1, softWrap = false,
+                    label, fontSize = 15.sp, maxLines = 1, softWrap = false,
                     color = if (i == selected) Color.White else C.Muted,
                     fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal,
                 )
@@ -359,7 +359,7 @@ fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modi
     ) {
         values.forEachIndexed { i, v ->
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (v > 0) Text("$v", color = C.Muted, fontSize = 13.sp)
+                if (v > 0) Text("$v", color = C.Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(4.dp))
                 val frac by animateFloatAsState(v.toFloat() / max, tween(700), label = "hist$i")
                 Box(
@@ -371,7 +371,7 @@ fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modi
                         )
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(labels.getOrElse(i) { "" }, color = C.Muted, fontSize = 14.sp)
+                Text(labels.getOrElse(i) { "" }, color = C.Muted, fontSize = 13.sp)
             }
         }
     }
@@ -398,8 +398,8 @@ fun DonutChart(showFraction: Float, modifier: Modifier = Modifier) {
             )
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("${(anim * 100).toInt()}%", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-            Text("Shows", color = C.Muted, fontSize = 15.sp)
+            Text("${(anim * 100).toInt()}%", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("Shows", color = C.Muted, fontSize = 13.sp)
         }
     }
 }

@@ -71,18 +71,18 @@ fun LoginScreen(store: Store, onBrowse: () -> Unit) {
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("▶", color = Color.White, fontSize = 40.sp)
+                Text("▶", color = Color.White, fontSize = 32.sp)
             }
             Spacer(Modifier.height(24.dp))
-            Text("TrackIt", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+            Text("TrackIt", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
             Text(
                 "Your movies and shows, exactly where you left them. Sign in with Trakt to load your library.",
-                color = C.Muted, fontSize = 16.sp, lineHeight = 22.sp,
+                color = C.Muted, fontSize = 14.sp, lineHeight = 18.sp,
             )
             Spacer(Modifier.height(40.dp))
             if (store.deviceUserCode != null) {
-                Text("Enter this code at trakt.tv/activate", color = C.Muted, fontSize = 16.sp)
+                Text("Enter this code at trakt.tv/activate", color = C.Muted, fontSize = 14.sp)
                 Spacer(Modifier.height(14.dp))
                 Box(
                     Modifier.clip(RoundedCornerShape(16.dp)).background(C.Card)
@@ -91,7 +91,7 @@ fun LoginScreen(store: Store, onBrowse: () -> Unit) {
                 ) {
                     Text(
                         store.deviceUserCode!!, color = Color.White,
-                        fontSize = 38.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp,
+                        fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp,
                     )
                 }
                 Spacer(Modifier.height(20.dp))
@@ -107,10 +107,10 @@ fun LoginScreen(store: Store, onBrowse: () -> Unit) {
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("Open trakt.tv/activate", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Open trakt.tv/activate", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.height(16.dp))
-                Text("Waiting for you to approve on Trakt...", color = C.Muted, fontSize = 15.sp)
+                Text("Waiting for you to approve on Trakt...", color = C.Muted, fontSize = 13.sp)
             } else {
                 Box(
                     Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(999.dp))
@@ -120,18 +120,18 @@ fun LoginScreen(store: Store, onBrowse: () -> Unit) {
                 ) {
                     Text(
                         if (store.loginBusy) "Getting your code..." else "Login with Trakt",
-                        color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                        color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
             store.loginError?.let {
                 Spacer(Modifier.height(16.dp))
-                Text(it, color = Color(0xFFE5484D), fontSize = 15.sp)
+                Text(it, color = Color(0xFFE5484D), fontSize = 13.sp)
             }
             Spacer(Modifier.height(26.dp))
             Text(
                 "Browse trending without login",
-                color = C.Accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                color = C.Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable { onBrowse() }.padding(10.dp),
             )
         }
@@ -179,7 +179,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit) {
                     Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White)
                 }
                 Spacer(Modifier.width(18.dp))
-                Text("Settings", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("Settings", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Box(
                     Modifier.size(56.dp).clip(CircleShape).border(1.dp, C.Line, CircleShape),
                     contentAlignment = Alignment.Center,
@@ -202,16 +202,16 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit) {
                         Icon(e.icon, null, tint = Color.White, modifier = Modifier.size(28.dp))
                         Spacer(Modifier.width(20.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(e.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                            Text(e.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(3.dp))
-                            Text(e.subtitle, color = C.Muted, fontSize = 15.sp, lineHeight = 20.sp)
+                            Text(e.subtitle, color = C.Muted, fontSize = 13.sp, lineHeight = 17.sp)
                         }
                     }
                 }
             }
             Spacer(Modifier.height(26.dp))
             Text(
-                "Privacy", color = C.Accent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                "Privacy", color = C.Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 22.dp),
             )
             Spacer(Modifier.height(14.dp))
@@ -221,14 +221,14 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit) {
                     .padding(horizontal = 22.dp, vertical = 20.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🐞", fontSize = 26.sp)
+                    Text("🐞", fontSize = 21.sp)
                     Spacer(Modifier.width(20.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Crash reports", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                        Text("Crash reports", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(3.dp))
                         Text(
                             "Share anonymous crash data to help us fix bugs faster",
-                            color = C.Muted, fontSize = 15.sp, lineHeight = 20.sp,
+                            color = C.Muted, fontSize = 13.sp, lineHeight = 17.sp,
                         )
                     }
                     Switch(
@@ -246,7 +246,7 @@ fun SettingsScreen(store: Store, onBack: () -> Unit, onLogin: () -> Unit) {
             Spacer(Modifier.height(20.dp))
             Text(
                 "TrackIt 2.0.0-alpha2",
-                color = C.Muted2, fontSize = 14.sp,
+                color = C.Muted2, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 22.dp),
             )
         }
@@ -297,7 +297,7 @@ private fun SettingsSubPage(store: Store, page: String, onBack: () -> Unit, onLo
                     Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White)
                 }
                 Spacer(Modifier.width(18.dp))
-                Text(title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text(title, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(26.dp))
             Column(
@@ -382,7 +382,7 @@ private fun SettingsSubPage(store: Store, page: String, onBack: () -> Unit, onLo
             }
             toast?.let {
                 Spacer(Modifier.height(16.dp))
-                Text(it, color = C.Accent, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 22.dp))
+                Text(it, color = C.Accent, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 22.dp))
             }
         }
     }
@@ -391,16 +391,16 @@ private fun SettingsSubPage(store: Store, page: String, onBack: () -> Unit, onLo
 @Composable
 private fun SettingTextRow(title: String, subtitle: String) {
     Column(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
-        Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Medium)
+        Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(3.dp))
-        Text(subtitle, color = C.Muted, fontSize = 15.sp, lineHeight = 20.sp)
+        Text(subtitle, color = C.Muted, fontSize = 13.sp, lineHeight = 17.sp)
     }
 }
 
 @Composable
 private fun SettingActionRow(label: String, onClick: () -> Unit) {
     Text(
-        label, color = C.Accent, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+        label, color = C.Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
         modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 16.dp),
     )
 }
@@ -411,8 +411,8 @@ private fun SettingChoiceRow(label: String, selected: Boolean, onClick: () -> Un
         Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
-        if (selected) Text("✓", color = C.Accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        if (selected) Text("✓", color = C.Accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -422,7 +422,7 @@ private fun SettingToggleRow(label: String, checked: Boolean, onChange: (Boolean
         Modifier.fillMaxWidth().padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
+        Text(label, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Switch(
             checked = checked, onCheckedChange = onChange,
             colors = SwitchDefaults.colors(

@@ -98,26 +98,26 @@ fun MediaListRow(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    subtitle, color = C.Muted, fontSize = 15.sp,
+                    subtitle, color = C.Muted, fontSize = 13.sp,
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 TraktRating(item.rating)
             }
             Spacer(Modifier.height(3.dp))
             Text(
-                item.title, color = Color.White, fontSize = 20.sp,
+                item.title, color = Color.White, fontSize = 17.sp,
                 fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             if (item.overview.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    item.overview, color = C.Muted, fontSize = 15.sp, lineHeight = 20.sp,
+                    item.overview, color = C.Muted, fontSize = 13.sp, lineHeight = 17.sp,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
             if (trailingDate != null) {
                 Spacer(Modifier.height(6.dp))
-                Text(trailingDate, color = C.Muted, fontSize = 14.sp)
+                Text(trailingDate, color = C.Muted, fontSize = 13.sp)
             }
         }
     }
@@ -133,13 +133,13 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    item.title, color = Color.White, fontSize = 18.sp,
+                    item.title, color = Color.White, fontSize = 15.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.width(8.dp))
                 if (!item.nextAired.isNullOrBlank()) {
-                    Text("Aired ${fmtDate(item.nextAired)}", color = C.Muted, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    Text("Aired ${fmtDate(item.nextAired)}", color = C.Muted, fontSize = 11.sp, maxLines = 1, softWrap = false)
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -153,11 +153,11 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
                     val s = item.nextSeason; val e = item.nextEpisode
                     Text(
                         if (s != null && e != null) "S%02dE%02d".format(s, e) else "Next episode",
-                        color = C.Accent, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        color = C.Accent, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        item.nextTitle ?: "", color = C.Muted, fontSize = 16.sp,
+                        item.nextTitle ?: "", color = C.Muted, fontSize = 14.sp,
                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Icon(Icons.Filled.ChevronRight, null, tint = C.Muted, modifier = Modifier.size(20.dp))
@@ -175,7 +175,7 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
             val left = (item.totalEps - item.watchedEps).coerceAtLeast(0)
             Text(
                 "${item.watchedEps}/${item.totalEps} • $left to watch",
-                color = C.Muted, fontSize = 15.sp,
+                color = C.Muted, fontSize = 13.sp,
             )
         }
     }
@@ -194,9 +194,9 @@ fun SortBar(sortLabel: String, onSearch: () -> Unit) {
         ) {
             Icon(Icons.Filled.SwapVert, null, tint = Color.White, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
-            Text(sortLabel, color = Color.White, fontSize = 15.sp, maxLines = 1, softWrap = false)
+            Text(sortLabel, color = Color.White, fontSize = 13.sp, maxLines = 1, softWrap = false)
             Spacer(Modifier.width(8.dp))
-            Text("⌄", color = Color.White, fontSize = 16.sp)
+            Text("⌄", color = Color.White, fontSize = 14.sp)
         }
         Spacer(Modifier.weight(1f))
         Row(
@@ -222,9 +222,9 @@ fun EmptyState(title: String, subtitle: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(60.dp))
-        Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
-        Text(subtitle, color = C.Muted, fontSize = 15.sp)
+        Text(subtitle, color = C.Muted, fontSize = 13.sp)
     }
 }
 
@@ -251,7 +251,7 @@ fun LibraryScreen(
                 listOf("Movies", "Shows", "Lists").forEachIndexed { i, label ->
                     if (i == 2) Spacer(Modifier.weight(1f))
                     Text(
-                        label, fontSize = 31.sp,
+                        label, fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1, softWrap = false,
                         color = if (top == i) Color.White else Color(0xFF8E97A8),
@@ -413,9 +413,9 @@ private fun CalendarList(store: Store, shows: Boolean, onOpen: (MediaItem) -> Un
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (selected) {
-                            Text("✓ ", color = C.Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("✓ ", color = C.Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
-                        Text(label, color = if (selected) C.Accent else C.Muted, fontSize = 16.sp, maxLines = 1, softWrap = false)
+                        Text(label, color = if (selected) C.Accent else C.Muted, fontSize = 14.sp, maxLines = 1, softWrap = false)
                     }
                     Spacer(Modifier.width(10.dp))
                 }
@@ -457,7 +457,7 @@ private fun CalendarRow(store: Store, e: CalendarEntry, upcoming: Boolean, onCli
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    item.title, color = Color.White, fontSize = 20.sp,
+                    item.title, color = Color.White, fontSize = 17.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -482,7 +482,7 @@ private fun CalendarRow(store: Store, e: CalendarEntry, upcoming: Boolean, onCli
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                badge.first, color = Color.Black, fontSize = 13.sp,
+                                badge.first, color = Color.Black, fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold, maxLines = 1,
                             )
                         }
@@ -490,11 +490,11 @@ private fun CalendarRow(store: Store, e: CalendarEntry, upcoming: Boolean, onCli
                     }
                     Text(
                         "S%02dE%02d".format(e.season, e.episode),
-                        color = C.Accent, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        color = C.Accent, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        e.episodeTitle ?: "", color = C.Muted, fontSize = 16.sp,
+                        e.episodeTitle ?: "", color = C.Muted, fontSize = 14.sp,
                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Icon(Icons.Filled.ChevronRight, null, tint = C.Muted, modifier = Modifier.size(20.dp))
@@ -502,7 +502,7 @@ private fun CalendarRow(store: Store, e: CalendarEntry, upcoming: Boolean, onCli
             } else if (item.overview.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    item.overview, color = C.Muted, fontSize = 15.sp, lineHeight = 20.sp,
+                    item.overview, color = C.Muted, fontSize = 13.sp, lineHeight = 17.sp,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -520,7 +520,7 @@ private fun CalendarRow(store: Store, e: CalendarEntry, upcoming: Boolean, onCli
                 e.firstAired != null && e.firstAired.length > 10 -> fmtDateTime(e.firstAired, store.use24h)
                 else -> fmtDate(e.date)
             }
-            Text(label, color = C.Muted, fontSize = 15.sp)
+            Text(label, color = C.Muted, fontSize = 13.sp)
         }
     }
 }

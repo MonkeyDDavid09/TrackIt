@@ -87,6 +87,7 @@ fun DetailScreen(
     val seasons = remember { mutableStateListOf<SeasonItem>() }
     var expandedSeason by remember { mutableStateOf<Int?>(null) }
     var synopsisExpanded by remember { mutableStateOf(false) }
+    var castExpanded by remember { mutableStateOf(false) }
     var showRate by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
     var imageTab by remember { mutableStateOf(0) }
@@ -238,7 +239,7 @@ fun DetailScreen(
                     ) {
                         Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Watch trailer", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Watch trailer", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -256,13 +257,13 @@ fun DetailScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             item.genres.joinToString(" • ") { genreLabel(it) },
-                            color = C.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f),
+                            color = C.Muted, fontSize = 13.sp, modifier = Modifier.weight(1f),
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
-                        Text("ⓘ", color = Color.White, fontSize = 20.sp)
+                        Text("ⓘ", color = Color.White, fontSize = 17.sp)
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(item.title, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold, lineHeight = 31.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(item.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(12.dp))
                     // FlowRow: long network names (Netflix) wrap as whole chips,
                     // never squeezed into vertical letters.
@@ -288,7 +289,7 @@ fun DetailScreen(
                                 item.released?.let { append(" • ${fmtDate(it)}") }
                             }
                         },
-                        color = C.Muted, fontSize = 15.sp,
+                        color = C.Muted, fontSize = 13.sp,
                     )
                 }
             }
@@ -311,10 +312,10 @@ fun DetailScreen(
                         Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
                     }
                     Spacer(Modifier.width(8.dp))
-                    Text(String.format("%.1f", item.rating), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(String.format("%.1f", item.rating), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (item.votes > 0) {
-                    Text("${item.votes} votes", color = C.Muted, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    Text("${item.votes} votes", color = C.Muted, fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
                 if (store.ratingOf(item) > 0) {
                     Row(
@@ -324,7 +325,7 @@ fun DetailScreen(
                     ) {
                         Icon(Icons.Filled.Star, null, tint = Color.White, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("You: ${store.ratingOf(item)}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("You: ${store.ratingOf(item)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -381,7 +382,7 @@ fun DetailScreen(
                 Spacer(Modifier.height(14.dp))
                 Text(
                     "◷  ${fmtDateTime(item.lastWatchedAt)} · ${item.plays} plays  ›",
-                    color = C.Muted, fontSize = 15.sp,
+                    color = C.Muted, fontSize = 13.sp,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
             }
@@ -407,36 +408,36 @@ fun DetailScreen(
                                 .clip(RoundedCornerShape(999.dp)).background(C.Accent)
                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                         ) {
-                            Text("${item.commentCount}", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("${item.commentCount}", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
                 CircleAction("More", onClick = { showMore = true }) {
-                    Text("⌄", color = Color.White, fontSize = 26.sp)
+                    Text("⌄", color = Color.White, fontSize = 21.sp)
                 }
             }
             Spacer(Modifier.height(20.dp))
             Column {
                 if (toast != null) {
                     Text(
-                        toast!!, color = C.Accent, fontSize = 14.sp,
+                        toast!!, color = C.Accent, fontSize = 13.sp,
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                     Spacer(Modifier.height(8.dp))
                 }
                 // Synopsis
                 Column(Modifier.padding(horizontal = 16.dp)) {
-                    Text("Synopsis", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("Synopsis", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
                     Text(
                         item.overview.ifBlank { "No synopsis available." },
-                        color = Color(0xFFC9CDD6), fontSize = 16.sp, lineHeight = 23.sp,
+                        color = Color(0xFFC9CDD6), fontSize = 14.sp, lineHeight = 19.sp,
                         maxLines = if (synopsisExpanded) Int.MAX_VALUE else 4,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         if (synopsisExpanded) "Less" else "More",
-                        color = C.Accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                        color = C.Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clickable { synopsisExpanded = !synopsisExpanded }.padding(top = 6.dp),
                     )
                 }
@@ -450,10 +451,10 @@ fun DetailScreen(
                     .padding(horizontal = 18.dp, vertical = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("↗", color = C.Accent, fontSize = 20.sp)
+                Text("↗", color = C.Accent, fontSize = 17.sp)
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    "Community ratings", color = Color.White, fontSize = 18.sp,
+                    "Community ratings", color = Color.White, fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
                 )
                 Icon(Icons.Filled.ChevronRight, null, tint = C.Muted)
@@ -467,8 +468,9 @@ fun DetailScreen(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Cast & Crew  ⌄", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("See all", color = C.Accent, fontSize = 16.sp)
+                    Text("Cast & Crew  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(if (castExpanded) "See less" else "See all", color = C.Accent, fontSize = 14.sp,
+                        modifier = Modifier.clickable { castExpanded = !castExpanded })
                 }
                 Spacer(Modifier.height(16.dp))
                 LazyRow(
@@ -486,19 +488,48 @@ fun DetailScreen(
                                 ) {
                                     Text(
                                         person.name.firstOrNull()?.toString() ?: "?",
-                                        color = C.Muted, fontSize = 34.sp,
+                                        color = C.Muted, fontSize = 28.sp,
                                     )
                                 }
                             }
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                person.name, color = Color.White, fontSize = 15.sp,
+                                person.name, color = Color.White, fontSize = 13.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                person.role, color = C.Muted, fontSize = 13.sp,
+                                person.role, color = C.Muted, fontSize = 12.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                    }
+                }
+                if (castExpanded) {
+                    Spacer(Modifier.height(14.dp))
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        cast.forEach { person ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (person.headshot != null) {
+                                    CircleImage(person.headshot, Modifier.size(48.dp))
+                                } else {
+                                    Box(
+                                        Modifier.size(48.dp).clip(CircleShape).background(C.Card2),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(person.name.firstOrNull()?.toString() ?: "?",
+                                            color = C.Muted, fontSize = 18.sp)
+                                    }
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column {
+                                    Text(person.name, color = Color.White, fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold)
+                                    Text(person.role, color = C.Muted, fontSize = 12.sp)
+                                }
+                            }
                         }
                     }
                 }
@@ -514,11 +545,11 @@ fun DetailScreen(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Seasons  ⌄", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("Seasons  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     if (remainingMin > 0) {
                         Text(
                             "~${remainingMin / 60}h ${remainingMin % 60}m remaining",
-                            color = C.Muted, fontSize = 14.sp, maxLines = 1, softWrap = false,
+                            color = C.Muted, fontSize = 13.sp, maxLines = 1, softWrap = false,
                         )
                         Spacer(Modifier.width(12.dp))
                         Icon(Icons.Filled.ViewList, null, tint = C.Muted, modifier = Modifier.size(20.dp))
@@ -543,7 +574,7 @@ fun DetailScreen(
                     ) {
                         Text(
                             if (season.number == 0) "Specials" else "Season ${season.number}",
-                            color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
+                            color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
                         )
                         if (total > 0 && watchedCount >= total) CheckBadge()
@@ -554,7 +585,7 @@ fun DetailScreen(
                         Text(
                             if (watchedCount > 0 && total > 0) "$watchedCount/$total"
                             else "${season.episodeCount} eps",
-                            color = C.Muted, fontSize = 16.sp,
+                            color = C.Muted, fontSize = 14.sp,
                         )
                         Spacer(Modifier.width(8.dp))
                         Icon(Icons.Filled.ChevronRight, null, tint = C.Muted)
@@ -576,7 +607,7 @@ fun DetailScreen(
         if (!item.isShow && item.released != null) {
             item {
                 Text(
-                    "Release Dates  ⌄", color = Color.White, fontSize = 22.sp,
+                    "Release Dates  ⌄", color = Color.White, fontSize = 18.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 Spacer(Modifier.height(14.dp))
@@ -599,7 +630,7 @@ fun DetailScreen(
             item {
                 Spacer(Modifier.height(24.dp))
                 Text(
-                    "Videos  ⌄", color = Color.White, fontSize = 22.sp,
+                    "Videos  ⌄", color = Color.White, fontSize = 18.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 Spacer(Modifier.height(14.dp))
@@ -625,7 +656,7 @@ fun DetailScreen(
                                 Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(32.dp))
                             }
                             Text(
-                                "Trailer", color = Color.White, fontSize = 16.sp,
+                                "Trailer", color = Color.White, fontSize = 14.sp,
                                 modifier = Modifier.align(Alignment.BottomStart).padding(14.dp),
                             )
                         }
@@ -640,7 +671,7 @@ fun DetailScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Images  ⌄", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
+                Text("Images  ⌄", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
                 listOf("Backdrops", "Posters").forEachIndexed { i, label ->
                     val selected = imageTab == i
                     Row(
@@ -651,8 +682,8 @@ fun DetailScreen(
                             .padding(horizontal = 13.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (selected) Text("✓ ", color = C.Accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text(label, color = if (selected) C.Accent else Color.White, fontSize = 14.sp, maxLines = 1, softWrap = false)
+                        if (selected) Text("✓ ", color = C.Accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(label, color = if (selected) C.Accent else Color.White, fontSize = 13.sp, maxLines = 1, softWrap = false)
                     }
                     if (i == 0) Spacer(Modifier.width(8.dp))
                 }
@@ -680,7 +711,7 @@ fun DetailScreen(
             item {
                 Spacer(Modifier.height(26.dp))
                 Text(
-                    "In lists  ⌄", color = Color.White, fontSize = 22.sp,
+                    "In lists  ⌄", color = Color.White, fontSize = 18.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 Spacer(Modifier.height(14.dp))
@@ -696,12 +727,12 @@ fun DetailScreen(
                             Poster(item.poster, Modifier.width(92.dp).height(138.dp), radius = 10)
                             Spacer(Modifier.height(12.dp))
                             Text(
-                                name, color = Color.White, fontSize = 17.sp,
+                                name, color = Color.White, fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold, maxLines = 2,
-                                overflow = TextOverflow.Ellipsis, lineHeight = 21.sp,
+                                overflow = TextOverflow.Ellipsis, lineHeight = 18.sp,
                             )
                             Spacer(Modifier.height(4.dp))
-                            Text("$count items", color = C.Muted, fontSize = 14.sp)
+                            Text("$count items", color = C.Muted, fontSize = 13.sp)
                         }
                     }
                 }
@@ -732,7 +763,7 @@ fun DetailScreen(
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("$r", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                                    Text("$r", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 }
                             }
                         }
@@ -792,7 +823,7 @@ fun DetailScreen(
 @Composable
 private fun MoreRow(label: String, onClick: () -> Unit) {
     Text(
-        label, color = Color.White, fontSize = 17.sp,
+        label, color = Color.White, fontSize = 15.sp,
         modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 12.dp),
     )
 }
@@ -811,7 +842,7 @@ private fun Chip(label: String, bg: Color, fg: Color) {
         Modifier.clip(RoundedCornerShape(8.dp)).background(bg)
             .padding(horizontal = 10.dp, vertical = 5.dp)
     ) {
-        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
     }
 }
 
@@ -845,7 +876,7 @@ private fun CircleAction(label: String, onClick: () -> Unit = {}, icon: @Composa
             contentAlignment = Alignment.Center,
         ) { icon() }
         Spacer(Modifier.height(6.dp))
-        Text(label, color = Color.White, fontSize = 14.sp)
+        Text(label, color = Color.White, fontSize = 13.sp)
     }
 }
 
@@ -861,7 +892,7 @@ private fun EpisodeRow(store: Store, show: MediaItem, ep: EpisodeItem, onDone: (
         Column(Modifier.weight(1f)) {
             Text(
                 "S%02dE%02d  %s".format(ep.season, ep.number, ep.title),
-                color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(
@@ -869,10 +900,10 @@ private fun EpisodeRow(store: Store, show: MediaItem, ep: EpisodeItem, onDone: (
                     ep.firstAired?.let { fmtDate(it) },
                     if (ep.runtime > 0) "${ep.runtime} min" else null,
                 ).joinToString(" • "),
-                color = C.Muted, fontSize = 13.sp,
+                color = C.Muted, fontSize = 12.sp,
             )
         }
-        TraktRating(ep.rating, fontSize = 13)
+        TraktRating(ep.rating, fontSize = 12)
         Spacer(Modifier.width(10.dp))
         Box(
             Modifier.size(38.dp).clip(CircleShape).border(1.dp, C.Line, CircleShape)
@@ -891,11 +922,11 @@ private fun ReleaseRow(label: String, country: String?, date: String) {
         Modifier.fillMaxWidth().padding(vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        Text(label, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
         if (!country.isNullOrBlank()) {
-            Text(country.uppercase(), color = C.Muted, fontSize = 14.sp)
+            Text(country.uppercase(), color = C.Muted, fontSize = 13.sp)
             Spacer(Modifier.width(10.dp))
         }
-        Text(date, color = C.Muted, fontSize = 16.sp)
+        Text(date, color = C.Muted, fontSize = 14.sp)
     }
 }
