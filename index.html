@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TrackIt — Movie &amp; TV Tracker</title>
+<meta name="description" content="TrackIt is a small movie and TV tracker. Mark episodes, keep a watchlist and see what comes out next.">
+<meta name="theme-color" content="#0e0f13">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/shows"><span class="logo">▶</span> TrackIt</a>
+  <a class="icon-btn" href="#/settings" aria-label="Settings">⚙</a>
+</header>
+<main id="app"></main>
+<nav class="tabbar" id="tabbar">
+  <a href="#/shows" data-tab="shows"><span class="ico">📺</span><span>Shows</span></a>
+  <a href="#/movies" data-tab="movies"><span class="ico">🎬</span><span>Movies</span></a>
+  <a href="#/discover" data-tab="discover"><span class="ico">🔍</span><span>Discover</span></a>
+  <a href="#/calendar" data-tab="calendar"><span class="ico">📅</span><span>Calendar</span></a>
+  <a href="#/stats" data-tab="stats"><span class="ico">📊</span><span>Stats</span></a>
+</nav>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
