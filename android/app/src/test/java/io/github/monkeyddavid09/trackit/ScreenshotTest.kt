@@ -28,6 +28,7 @@ import io.github.monkeyddavid09.trackit.ui.DetailScreen
 import io.github.monkeyddavid09.trackit.ui.EpisodeRow
 import io.github.monkeyddavid09.trackit.ui.Histogram
 import io.github.monkeyddavid09.trackit.data.EpisodeItem
+import io.github.monkeyddavid09.trackit.ui.HomeScreen
 import io.github.monkeyddavid09.trackit.ui.LibraryScreen
 import io.github.monkeyddavid09.trackit.ui.LoginScreen
 import io.github.monkeyddavid09.trackit.ui.ProfileScreen
@@ -119,7 +120,21 @@ class ScreenshotTest {
                     nextSeason = 1; nextEpisode = 2; nextTitle = "Episode 2"
                 }
                 watchedShows.add(dropped); droppedShows.add(dropped)
-                droppedKeys = setOf(dropped.key)
+                // Alpha6: dropped Ozark must not appear in Home Up Next;
+                // caught-up Harry Potter must not appear in Watching.
+                val ozark = show("Ozark", 702).apply {
+                    watchedEps = 1; totalEps = 44; plays = 1
+                    nextSeason = 1; nextEpisode = 2; nextTitle = "Blue Cat"
+                    lastWatchedAt = "2026-12-30T10:00:00.000Z"
+                }
+                watchedShows.add(ozark); droppedShows.add(ozark)
+                watchedShows.add(show("Harry Potter", 703).apply {
+                    watchedEps = 2; totalEps = 2; plays = 2
+                    nextSeason = 1; nextEpisode = 3; nextTitle = "Episode 3"
+                    nextAired = "2027-01-03T05:00:00.000Z"
+                    lastWatchedAt = "2026-12-31T12:00:00.000Z"
+                })
+                droppedKeys = setOf(dropped.key, ozark.key)
                 watchlistMovies.add(movie("The Chaser", 10).apply { watched = false })
                 favoriteShows.add(show("Black Clover", 2))
                 trendingShows.addAll(watchedShows.take(10))
@@ -440,6 +455,46 @@ class ScreenshotTest {
             }
         }
         shot("18-watch-history")
+    }
+
+    @Test
+    fun capture_homeUpNext() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    HomeScreen(store, onOpen = {}, onSearch = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onRoot().performTouchInput {
+            swipeUp(startY = height * 0.85f, endY = height * 0.55f, durationMillis = 300)
+        }
+        shot("19-home-upnext")
+    }
+
+    @Test
+    fun capture_statsMonthly() { statsPeriodShot(1, "20-stats-monthly") }
+
+    @Test
+    fun capture_statsYearly() { statsPeriodShot(2, "21-stats-yearly") }
+
+    @Test
+    fun capture_statsWeekly() { statsPeriodShot(3, "22-stats-weekly") }
+
+    private fun statsPeriodShot(period: Int, name: String) {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    StatsScreen(store, onBack = {}, onOpen = {}, initialPeriod = period)
+                }
+            }
+        }
+        shot(name)
     }
 
     @Test
