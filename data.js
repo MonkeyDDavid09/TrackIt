@@ -66,6 +66,16 @@ const CATALOG = [
     ]
   },
   {
+    id: 'the-white-lotus', type: 'show', title: 'The White Lotus', year: 2021,
+    genres: ['Comedy', 'Drama'], color: '#2c6e6a', icon: '🌺',
+    overview: 'Guests and staff at a resort, one week at a time.',
+    seasons: [
+      { n: 1, eps: 6, start: '2021-07-11' },
+      { n: 2, eps: 7, start: '2022-10-30' },
+      { n: 3, eps: 8, start: '2025-02-16' }
+    ]
+  },
+  {
     id: 'fallout', type: 'show', title: 'Fallout', year: 2024,
     genres: ['Sci-Fi', 'Action'], color: '#6b5a1e', icon: '☢️',
     overview: 'A vault dweller walks out into a ruined world.',
