@@ -1,249 +1,299 @@
 package io.github.monkeyddavid09.trackit
 
-import android.app.Activity
-import android.app.AlertDialog
-import android.content.Intent
-import android.graphics.Color
-import android.net.Uri
 import android.os.Bundle
-import android.view.ViewGroup
-import android.webkit.JavascriptInterface
-import android.webkit.JsResult
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.Toast
-import java.io.ByteArrayInputStream
-import java.io.IOException
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.monkeyddavid09.trackit.data.MediaItem
+import io.github.monkeyddavid09.trackit.data.Store
+import io.github.monkeyddavid09.trackit.data.TraktList
+import io.github.monkeyddavid09.trackit.ui.C
+import io.github.monkeyddavid09.trackit.ui.CircleImage
+import io.github.monkeyddavid09.trackit.ui.DetailScreen
+import io.github.monkeyddavid09.trackit.ui.HomeScreen
+import io.github.monkeyddavid09.trackit.ui.LibraryScreen
+import io.github.monkeyddavid09.trackit.ui.ListDetailScreen
+import io.github.monkeyddavid09.trackit.ui.ListsScreen
+import io.github.monkeyddavid09.trackit.ui.LoginScreen
+import io.github.monkeyddavid09.trackit.ui.ProfileScreen
+import io.github.monkeyddavid09.trackit.ui.SearchScreen
+import io.github.monkeyddavid09.trackit.ui.SettingsScreen
+import io.github.monkeyddavid09.trackit.ui.StatsScreen
 
-/**
- * TrackIt Android shell: serves the bundled web app from APK assets under a
- * private https origin (so localStorage persists per-app), fully offline.
- * No INTERNET permission is declared.
- */
-class MainActivity : Activity() {
+sealed interface Screen {
+    data object Home : Screen
+    data object Library : Screen
+    data object Search : Screen
+    data object Profile : Screen
+    data object Lists : Screen
+    data object Settings : Screen
+    data object Stats : Screen
+    data class Detail(val item: MediaItem) : Screen
+    data class ListDetail(val list: TraktList) : Screen
+}
 
-    private var webView: WebView? = null
-    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
-    private var pendingExportJson: String? = null
-
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = C.Accent, background = Color.Black,
+                    surface = C.Card, onBackground = Color.White, onSurface = Color.White,
+                )
+            ) {
+                Surface(Modifier.fillMaxSize(), color = Color.Black) {
+                    TrackItApp()
+                }
+            }
+        }
+    }
+}
 
-        val wv = WebView(this)
-        webView = wv
-        wv.layoutParams = ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+@Composable
+fun TrackItApp() {
+    val context = LocalContext.current
+    val store = remember { Store(context) }
+    var browsing by remember { mutableStateOf(false) }
+    var screen by remember {
+        mutableStateOf<Screen>(
+            when (store.defaultTab) {
+                "home" -> Screen.Home
+                "search" -> Screen.Search
+                "profile" -> Screen.Profile
+                else -> Screen.Library
+            }
         )
-        wv.setBackgroundColor(Color.parseColor("#0e0f13"))
-        setContentView(wv)
+    }
+    val backStack = remember { mutableListOf<Screen>() }
 
-        wv.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            databaseEnabled = true
-            allowFileAccess = false
-            allowContentAccess = true
-            mediaPlaybackRequiresUserGesture = false
-            setSupportZoom(false)
-            builtInZoomControls = false
-        }
-
-        wv.addJavascriptInterface(Bridge(), "TrackItAndroid")
-        wv.webViewClient = AssetClient()
-        wv.webChromeClient = ChromeClient()
-
-        if (savedInstanceState != null) {
-            wv.restoreState(savedInstanceState)
-        } else {
-            wv.loadUrl(START_URL)
-        }
+    fun navigate(next: Screen) {
+        backStack.add(screen)
+        screen = next
+    }
+    fun back() {
+        screen = if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex)
+        else Screen.Library
+    }
+    fun tab(next: Screen) {
+        backStack.clear()
+        screen = next
     }
 
-    /** Serves the bundled www assets for the private origin and blocks everything else. */
-    private inner class AssetClient : WebViewClient() {
-        override fun shouldInterceptRequest(
-            view: WebView, request: WebResourceRequest
-        ): WebResourceResponse {
-            val uri = request.url
-            if (uri.host != ORIGIN_HOST) {
-                // Offline app: nothing external is ever loaded.
-                return WebResourceResponse(
-                    "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
-                )
-            }
-            var path = uri.path
-            if (path.isNullOrEmpty() || path == "/") path = "/index.html"
-            // No directory traversal outside www/.
-            val assetPath = "www" + path.replace("..", "")
-            return try {
-                val input = assets.open(assetPath)
-                WebResourceResponse(mimeType(path), "utf-8", input)
-            } catch (e: IOException) {
-                WebResourceResponse(
-                    "text/plain", "utf-8", 404, "Not Found",
-                    null, ByteArrayInputStream(ByteArray(0))
-                )
-            }
-        }
-
-        override fun shouldOverrideUrlLoading(
-            view: WebView, request: WebResourceRequest
-        ): Boolean {
-            // Keep navigation inside the bundled app.
-            return request.url.host != ORIGIN_HOST
-        }
+    LaunchedEffect(Unit) { store.loadAll() }
+    LaunchedEffect(store.loggedIn) {
+        if (store.loggedIn) browsing = false
     }
 
-    private fun mimeType(path: String): String = when {
-        path.endsWith(".html") -> "text/html"
-        path.endsWith(".css") -> "text/css"
-        path.endsWith(".js") -> "text/javascript"
-        path.endsWith(".json") || path.endsWith(".webmanifest") -> "application/json"
-        path.endsWith(".svg") -> "image/svg+xml"
-        path.endsWith(".png") -> "image/png"
-        else -> "application/octet-stream"
+    if (!store.loggedIn && !browsing) {
+        LoginScreen(store, onBrowse = { browsing = true })
+        return
     }
 
-    private inner class ChromeClient : WebChromeClient() {
-        override fun onJsAlert(
-            view: WebView, url: String, message: String, result: JsResult
-        ): Boolean {
-            AlertDialog.Builder(this@MainActivity)
-                .setMessage(message)
-                .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
-                .setOnCancelListener { result.cancel() }
-                .show()
-            return true
-        }
+    val showNav = screen !is Screen.Detail && screen !is Screen.Settings &&
+        screen !is Screen.Stats && screen !is Screen.ListDetail
 
-        override fun onJsConfirm(
-            view: WebView, url: String, message: String, result: JsResult
-        ): Boolean {
-            AlertDialog.Builder(this@MainActivity)
-                .setMessage(message)
-                .setPositiveButton(android.R.string.ok) { _, _ -> result.confirm() }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> result.cancel() }
-                .setOnCancelListener { result.cancel() }
-                .show()
-            return true
-        }
+    BackHandler(enabled = backStack.isNotEmpty() || !showNav) { back() }
 
-        override fun onShowFileChooser(
-            view: WebView,
-            callback: ValueCallback<Array<Uri>>,
-            params: FileChooserParams
-        ): Boolean {
-            fileChooserCallback?.onReceiveValue(null)
-            fileChooserCallback = callback
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(
-                    Intent.EXTRA_MIME_TYPES,
-                    arrayOf("application/json", "text/plain", "*/*")
-                )
-            }
-            return try {
-                @Suppress("DEPRECATION")
-                startActivityForResult(intent, REQ_FILE_CHOOSER)
-                true
-            } catch (e: Exception) {
-                fileChooserCallback = null
-                false
-            }
-        }
-    }
-
-    /** Bridge used by app.js for backup export (blob downloads don't work in WebView). */
-    inner class Bridge {
-        @JavascriptInterface
-        fun exportBackup(json: String, filename: String?) {
-            runOnUiThread {
-                pendingExportJson = json
-                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/json"
-                    putExtra(
-                        Intent.EXTRA_TITLE,
-                        if (!filename.isNullOrEmpty()) filename else "trackit-backup.json"
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        val tablet = maxWidth > 840.dp
+        Box(
+            Modifier.fillMaxSize()
+                .then(if (tablet) Modifier.padding(horizontal = 60.dp) else Modifier)
+        ) {
+            AnimatedContent(
+                targetState = screen,
+                transitionSpec = {
+                    (slideInHorizontally { it / 8 } + fadeIn()) togetherWith
+                        (slideOutHorizontally { -it / 8 } + fadeOut())
+                },
+                label = "screen",
+            ) { current ->
+                when (current) {
+                    Screen.Home -> HomeScreen(
+                        store,
+                        onOpen = { navigate(Screen.Detail(it)) },
+                        onSearch = { tab(Screen.Search) },
+                    )
+                    Screen.Library -> LibraryScreen(
+                        store,
+                        onOpen = { navigate(Screen.Detail(it)) },
+                        onSearch = { tab(Screen.Search) },
+                        onOpenLists = { navigate(Screen.Lists) },
+                    )
+                    Screen.Search -> SearchScreen(store) { navigate(Screen.Detail(it)) }
+                    Screen.Profile -> ProfileScreen(
+                        store,
+                        onOpen = { navigate(Screen.Detail(it)) },
+                        onSettings = { navigate(Screen.Settings) },
+                        onStats = { navigate(Screen.Stats) },
+                    )
+                    Screen.Lists -> ListsScreen(store) { navigate(Screen.ListDetail(it)) }
+                    Screen.Settings -> SettingsScreen(
+                        store,
+                        onBack = { back() },
+                        onLogin = { browsing = false },
+                    )
+                    Screen.Stats -> StatsScreen(
+                        store,
+                        onBack = { back() },
+                        onOpen = { navigate(Screen.Detail(it)) },
+                    )
+                    is Screen.Detail -> DetailScreen(
+                        store, current.item,
+                        onBack = { back() },
+                        onOpen = { navigate(Screen.Detail(it)) },
+                    )
+                    is Screen.ListDetail -> ListDetailScreen(
+                        store, current.list,
+                        onOpen = { navigate(Screen.Detail(it)) },
+                        onBack = { back() },
                     )
                 }
-                try {
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(intent, REQ_EXPORT)
-                } catch (e: Exception) {
-                    pendingExportJson = null
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Could not open the file picker", Toast.LENGTH_LONG
-                    ).show()
+            }
+
+            if (store.loading && !store.loaded) {
+                Box(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ColumnLoading()
+                }
+            }
+
+            if (showNav) {
+                BottomPill(
+                    store = store,
+                    current = screen,
+                    onTab = { tab(it) },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = if (tablet) 120.dp else 22.dp, vertical = 14.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnLoading() {
+    androidx.compose.foundation.layout.Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        androidx.compose.material3.CircularProgressIndicator(color = C.Accent)
+        Spacer(Modifier.height(16.dp))
+        Text("Loading your library...", color = Color.White, fontSize = 16.sp)
+    }
+}
+
+@Composable
+fun BottomPill(
+    store: Store, current: Screen, onTab: (Screen) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tabs = listOf(Screen.Home, Screen.Library, Screen.Search, Screen.Profile)
+    val selected = tabs.indexOf(current).coerceAtLeast(0)
+    Box(
+        modifier.fillMaxWidth().height(76.dp)
+            .shadow(24.dp, RoundedCornerShape(999.dp))
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xE6141518))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        // sliding selected pill
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val slot = maxWidth / 4
+            val offsetX by animateDpAsState(
+                targetValue = slot * selected,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+                label = "pill",
+            )
+            Box(
+                Modifier.offset(x = offsetX).width(slot).height(60.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF33363B))
+            )
+            Row(Modifier.fillMaxSize()) {
+                tabs.forEachIndexed { i, tabScreen ->
+                    Box(
+                        Modifier.weight(1f).height(60.dp).clip(RoundedCornerShape(999.dp))
+                            .clickable { onTab(tabScreen) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        when (i) {
+                            0 -> Icon(Icons.Filled.Home, "Home", tint = Color.White, modifier = Modifier.size(29.dp))
+                            1 -> Icon(Icons.Outlined.AccessTime, "Library", tint = Color.White, modifier = Modifier.size(30.dp))
+                            2 -> Icon(Icons.Filled.Search, "Search", tint = Color.White, modifier = Modifier.size(29.dp))
+                            else -> {
+                                val avatar = store.profile?.avatar
+                                if (avatar != null) {
+                                    CircleImage(avatar, Modifier.size(38.dp))
+                                } else {
+                                    Box(
+                                        Modifier.size(38.dp).clip(CircleShape)
+                                            .background(Color(0xFF7C5CFF)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("▶", color = Color.White, fontSize = 16.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        when (requestCode) {
-            REQ_FILE_CHOOSER -> {
-                val result =
-                    if (resultCode == RESULT_OK && data?.data != null) {
-                        arrayOf(data.data!!)
-                    } else {
-                        null
-                    }
-                fileChooserCallback?.onReceiveValue(result)
-                fileChooserCallback = null
-            }
-            REQ_EXPORT -> {
-                val uri = data?.data
-                val json = pendingExportJson
-                if (resultCode == RESULT_OK && uri != null && json != null) {
-                    try {
-                        val out = contentResolver.openOutputStream(uri)
-                            ?: throw IOException("no stream")
-                        out.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-                        Toast.makeText(this, "Backup saved", Toast.LENGTH_SHORT).show()
-                    } catch (e: Exception) {
-                        Toast.makeText(this, "Could not save backup", Toast.LENGTH_LONG).show()
-                    }
-                }
-                pendingExportJson = null
-            }
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        val wv = webView
-        if (wv != null && wv.canGoBack()) {
-            wv.goBack()
-        } else {
-            @Suppress("DEPRECATION")
-            super.onBackPressed()
-        }
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        webView?.saveState(outState)
-    }
-
-    override fun onDestroy() {
-        webView?.destroy()
-        webView = null
-        super.onDestroy()
-    }
-
-    companion object {
-        private const val ORIGIN_HOST = "trackit.local"
-        private const val START_URL = "https://$ORIGIN_HOST/index.html"
-        private const val REQ_FILE_CHOOSER = 1001
-        private const val REQ_EXPORT = 1002
     }
 }

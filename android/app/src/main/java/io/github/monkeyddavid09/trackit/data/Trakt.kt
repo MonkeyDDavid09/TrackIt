@@ -1,0 +1,153 @@
+package io.github.monkeyddavid09.trackit.data
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.security.KeyStore
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.spec.GCMParameterSpec
+
+object TraktConfig {
+    // Public Trakt Client ID (public identifier, safe to embed; no secret).
+    const val CLIENT_ID = "TSxYtCyq2pd5iANsuQQXuzJ0_4XwUaBnqRXfQR9vLEk"
+    const val BASE = "https://api.trakt.tv"
+}
+
+/** AES-GCM token storage backed by AndroidKeyStore. */
+class SecureStore(context: Context) {
+    private val prefs = context.getSharedPreferences("trackit_secure", Context.MODE_PRIVATE)
+    private val alias = "trackit_token_key"
+
+    private fun key(): javax.crypto.SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build()
+        )
+        return gen.generateKey()
+    }
+
+    fun put(name: String, value: String?) {
+        if (value == null) { prefs.edit().remove(name).apply(); return }
+        runCatching {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            val enc = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+            val stored = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
+                Base64.encodeToString(enc, Base64.NO_WRAP)
+            prefs.edit().putString(name, stored).apply()
+        }
+    }
+
+    fun get(name: String): String? {
+        val stored = prefs.getString(name, null) ?: return null
+        return runCatching {
+            val (ivB64, dataB64) = stored.split(":", limit = 2)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE, key(),
+                GCMParameterSpec(128, Base64.decode(ivB64, Base64.NO_WRAP))
+            )
+            String(cipher.doFinal(Base64.decode(dataB64, Base64.NO_WRAP)), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    fun clear() { prefs.edit().clear().apply() }
+}
+
+@Entity(tableName = "cache")
+data class CacheEntity(@PrimaryKey val key: String, val json: String, val updatedAt: Long)
+
+@Dao
+interface CacheDao {
+    @Query("SELECT * FROM cache WHERE key = :key") suspend fun get(key: String): CacheEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun put(entity: CacheEntity)
+    @Query("DELETE FROM cache") suspend fun clear()
+}
+
+@Database(entities = [CacheEntity::class], version = 1, exportSchema = false)
+abstract class TrackItDb : RoomDatabase() {
+    abstract fun cacheDao(): CacheDao
+    companion object {
+        @Volatile private var instance: TrackItDb? = null
+        fun get(context: Context): TrackItDb = instance ?: synchronized(this) {
+            instance ?: Room.databaseBuilder(context.applicationContext, TrackItDb::class.java, "trackit.db")
+                .fallbackToDestructiveMigration()
+                .build().also { instance = it }
+        }
+    }
+}
+
+data class ApiResult(val code: Int, val body: JsonElement?, val headers: Map<String, String>)
+
+class TraktClient(private val secure: SecureStore) {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(40, TimeUnit.SECONDS)
+        .build()
+
+    var accessToken: String?
+        get() = secure.get("access_token")
+        set(v) = secure.put("access_token", v)
+    var refreshToken: String?
+        get() = secure.get("refresh_token")
+        set(v) = secure.put("refresh_token", v)
+
+    val isLoggedIn get() = !accessToken.isNullOrBlank()
+
+    suspend fun request(
+        method: String, path: String, body: JsonObject? = null, auth: Boolean = true,
+    ): ApiResult = withContext(Dispatchers.IO) {
+        val builder = Request.Builder()
+            .url(TraktConfig.BASE + path)
+            .header("Content-Type", "application/json")
+            .header("trakt-api-version", "2")
+            .header("trakt-api-key", TraktConfig.CLIENT_ID)
+            .header("User-Agent", "TrackIt/2.0.0-alpha1 (Android)")
+        if (auth) accessToken?.let { builder.header("Authorization", "Bearer $it") }
+        when (method) {
+            "POST" -> builder.post((body?.toString() ?: "{}").toRequestBody("application/json".toMediaType()))
+            "DELETE" -> if (body != null) builder.delete(body.toString().toRequestBody("application/json".toMediaType())) else builder.delete()
+            else -> builder.get()
+        }
+        runCatching {
+            http.newCall(builder.build()).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                val json = if (text.isBlank()) null else runCatching { JsonParser.parseString(text) }.getOrNull()
+                ApiResult(resp.code, json, resp.headers.toMap())
+            }
+        }.getOrElse { ApiResult(-1, null, emptyMap()) }
+    }
+
+    suspend fun get(path: String): JsonElement? = request("GET", path).body
+    suspend fun getArray(path: String): List<JsonElement> =
+        (get(path) as? JsonArray)?.toList() ?: emptyList()
+    suspend fun getObject(path: String): JsonObject? = get(path) as? JsonObject
+    suspend fun post(path: String, body: JsonObject): ApiResult = request("POST", path, body)
+}

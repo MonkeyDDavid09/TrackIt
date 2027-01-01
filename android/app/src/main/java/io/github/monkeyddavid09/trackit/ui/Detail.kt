@@ -1,0 +1,846 @@
+package io.github.monkeyddavid09.trackit.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.PlaylistAdd
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.google.gson.JsonObject
+import io.github.monkeyddavid09.trackit.data.EpisodeItem
+import io.github.monkeyddavid09.trackit.data.MediaItem
+import io.github.monkeyddavid09.trackit.data.PersonItem
+import io.github.monkeyddavid09.trackit.data.SeasonItem
+import io.github.monkeyddavid09.trackit.data.Store
+import io.github.monkeyddavid09.trackit.data.arr
+import io.github.monkeyddavid09.trackit.data.d
+import io.github.monkeyddavid09.trackit.data.i
+import io.github.monkeyddavid09.trackit.data.imgUrl
+import io.github.monkeyddavid09.trackit.data.l
+import io.github.monkeyddavid09.trackit.data.o
+import io.github.monkeyddavid09.trackit.data.parseImages
+import io.github.monkeyddavid09.trackit.data.parseMedia
+import io.github.monkeyddavid09.trackit.data.s
+
+@Composable
+fun DetailScreen(
+    store: Store, initial: MediaItem,
+    onBack: () -> Unit, onOpen: (MediaItem) -> Unit,
+) {
+    val context = LocalContext.current
+    var item by remember(initial.key) { mutableStateOf(initial) }
+    val cast = remember { mutableStateListOf<PersonItem>() }
+    val related = remember { mutableStateListOf<MediaItem>() }
+    val seasons = remember { mutableStateListOf<SeasonItem>() }
+    var expandedSeason by remember { mutableStateOf<Int?>(null) }
+    var synopsisExpanded by remember { mutableStateOf(false) }
+    var showRate by remember { mutableStateOf(false) }
+    var showMore by remember { mutableStateOf(false) }
+    var imageTab by remember { mutableStateOf(0) }
+    var toast by remember { mutableStateOf<String?>(null) }
+
+    val inWatchlist = (store.watchlistMovies + store.watchlistShows).any { it.key == item.key }
+    val isWatched = item.watched ||
+        (store.watchedMovies + store.watchedShows).any { it.key == item.key }
+    val isFavorite = item.favorite ||
+        (store.favoriteMovies + store.favoriteShows).any { it.key == item.key }
+
+    LaunchedEffect(item.key) {
+        val kind = if (item.isShow) "shows" else "movies"
+        val full = store.trakt.getObject("/$kind/${item.traktId}?extended=full,images")
+        if (full != null) {
+            val fresh = parseMedia(item.type, full)
+            fresh.userRating = store.ratingOf(item)
+            fresh.watched = isWatched; fresh.plays = item.plays
+            fresh.lastWatchedAt = item.lastWatchedAt
+            fresh.watchedEps = item.watchedEps; fresh.totalEps = item.totalEps
+            fresh.seasonProgress = item.seasonProgress
+            fresh.nextSeason = item.nextSeason; fresh.nextEpisode = item.nextEpisode
+            fresh.nextTitle = item.nextTitle; fresh.nextAired = item.nextAired
+            fresh.favorite = isFavorite
+            item = fresh
+        }
+        val people = store.trakt.getObject("/$kind/${item.traktId}/people?extended=full,images")
+        cast.clear()
+        people?.arr("cast")?.forEach { el ->
+            val o = el as? JsonObject ?: return@forEach
+            val person = o.o("person") ?: return@forEach
+            cast.add(PersonItem(
+                name = person.s("name") ?: "",
+                role = o.s("character") ?: o.arr("characters").firstOrNull()?.asString ?: "",
+                headshot = parseImages(person, "headshot"),
+                traktId = person.o("ids").l("trakt"),
+            ))
+        }
+        people?.arr("crew")?.forEach { el ->
+            val o = el as? JsonObject ?: return@forEach
+            o.arr("directing").forEach { dEl ->
+                val d = dEl as? JsonObject ?: return@forEach
+                val person = d.o("person") ?: return@forEach
+                cast.add(0, PersonItem(
+                    name = person.s("name") ?: "", role = d.s("job") ?: "Director",
+                    headshot = parseImages(person, "headshot"),
+                    traktId = person.o("ids").l("trakt"),
+                ))
+            }
+        }
+        val rel = store.trakt.getArray("/$kind/${item.traktId}/related?extended=full,images&limit=20")
+        related.clear()
+        related.addAll(rel.mapNotNull { el ->
+            (el as? JsonObject)?.let { parseMedia(item.type, it) }
+        })
+        if (item.isShow) {
+            val sArr = store.trakt.getArray(
+                "/shows/${item.traktId}/seasons?extended=full,episodes,images"
+            )
+            seasons.clear()
+            seasons.addAll(sArr.mapNotNull { el ->
+                val o = el as? JsonObject ?: return@mapNotNull null
+                val num = o.i("number")
+                val eps = o.arr("episodes").mapNotNull { eEl ->
+                    val e = eEl as? JsonObject ?: return@mapNotNull null
+                    EpisodeItem(
+                        season = e.i("season"), number = e.i("number"),
+                        title = e.s("title") ?: "", overview = e.s("overview") ?: "",
+                        rating = e.d("rating"), firstAired = e.s("first_aired"),
+                        runtime = e.i("runtime"),
+                        thumb = parseImages(e, "screenshot"),
+                        traktId = e.o("ids").l("trakt"),
+                    )
+                }
+                SeasonItem(
+                    number = num, title = o.s("title") ?: "Season $num",
+                    rating = o.d("rating"), episodeCount = o.i("episode_count"),
+                    airedEpisodes = o.i("aired_episodes"),
+                    poster = parseImages(o, "poster"),
+                    overview = o.s("overview") ?: "", episodes = eps,
+                )
+            }.filter { store.showSpecials || it.number > 0 }
+                .sortedByDescending { it.number })
+        }
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize().background(Color.Black),
+        contentPadding = PaddingValues(bottom = 60.dp),
+    ) {
+        // Backdrop header
+        item {
+            Box(Modifier.fillMaxWidth().height(300.dp)) {
+                Poster(item.fanart ?: item.poster, Modifier.fillMaxSize(), radius = 0)
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent, Color.Black)
+                        )
+                    )
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 48.dp, start = 16.dp, end = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlassCircle { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White) }
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier.size(52.dp).clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .clickable {
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, "${item.title} (${item.year ?: ""}) — tracked with TrackIt")
+                                }
+                                context.startActivity(Intent.createChooser(share, "Share"))
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Share, "Share", tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                }
+                // back click target overlay (left circle)
+                Box(
+                    Modifier.padding(top = 48.dp, start = 16.dp).size(52.dp)
+                        .clip(CircleShape).clickable { onBack() }
+                )
+                if (!item.trailer.isNullOrBlank()) {
+                    Row(
+                        Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 18.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .clickable {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.trailer)))
+                                }
+                            }
+                            .padding(horizontal = 20.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Watch trailer", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        // Poster + info card
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                    .clip(RoundedCornerShape(20.dp)).background(C.Card)
+                    .padding(14.dp),
+            ) {
+                Poster(item.poster, Modifier.size(104.dp, 156.dp), radius = 10)
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            item.genres.joinToString(" • ") { genreLabel(it) },
+                            color = C.Muted, fontSize = 15.sp, modifier = Modifier.weight(1f),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text("ⓘ", color = Color.White, fontSize = 20.sp)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(item.title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item.certification?.let { Chip(it, Color(0xFF2C2C2E), Color.White) }
+                        statusLabel(item.status)?.let {
+                            Chip(it, Color(0xFF4A2410), Color(0xFFF59E0B))
+                        }
+                        item.network?.let { Chip(it, Color(0xFF2C2C2E), Color.White) }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        buildString {
+                            if (item.isShow) {
+                                if (item.runtime > 0) append("${item.runtime} min/ep")
+                                if (item.airedEpisodes > 0) append(" • ${item.airedEpisodes} eps")
+                                item.year?.let { append(" • $it") }
+                            } else {
+                                if (item.runtime > 0) append("${item.runtime / 60} hr ${item.runtime % 60} min")
+                                item.released?.let { append(" • ${fmtDate(it)}") }
+                            }
+                        },
+                        color = C.Muted, fontSize = 15.sp,
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            // Ratings pills (Trakt only — no fake external ratings)
+            Row(
+                Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(999.dp)).background(C.Card)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(C.Pink),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(String.format("%.1f", item.rating), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (item.votes > 0) {
+                    Text("${item.votes} votes", color = C.Muted, fontSize = 14.sp)
+                }
+                if (store.ratingOf(item) > 0) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(999.dp)).background(C.BlueBadge)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Star, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("You: ${store.ratingOf(item)}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            // Action buttons
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (item.isShow) {
+                    ActionButton(
+                        label = if (isWatched) "Watching" else "Start watching",
+                        icon = { Icon(Icons.Filled.PlayArrow, null, tint = C.Accent, modifier = Modifier.size(20.dp)) },
+                        filled = true, modifier = Modifier.weight(1f),
+                    ) {
+                        val s = item.nextSeason ?: 1; val e = item.nextEpisode ?: 1
+                        store.markWatched(item, s, e) { ok -> toast = if (ok) "Marked S${s}E$e watched" else "Could not update Trakt" }
+                    }
+                    ActionButton(
+                        label = "Mark as watched",
+                        icon = { Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(20.dp)) },
+                        filled = false, modifier = Modifier.weight(1.2f),
+                    ) {
+                        store.markWatched(item) { ok -> toast = if (ok) "Marked as watched" else "Could not update Trakt" }
+                    }
+                } else {
+                    ActionButton(
+                        label = if (isWatched) "Watched" else "Mark as watched",
+                        icon = { Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(20.dp)) },
+                        filled = isWatched, modifier = Modifier.weight(1.2f),
+                    ) {
+                        if (isWatched) store.removeWatched(item) { ok -> toast = if (ok) "Removed from watched" else "Could not update Trakt" }
+                        else store.markWatched(item) { ok -> toast = if (ok) "Marked as watched" else "Could not update Trakt" }
+                    }
+                    ActionButton(
+                        label = "Watchlist",
+                        icon = {
+                            Icon(
+                                if (inWatchlist) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                null, tint = C.Accent, modifier = Modifier.size(20.dp),
+                            )
+                        },
+                        filled = inWatchlist, modifier = Modifier.weight(1f),
+                    ) {
+                        store.setWatchlist(item, !inWatchlist) { ok ->
+                            toast = if (ok) (if (inWatchlist) "Removed from watchlist" else "Added to watchlist") else "Could not update Trakt"
+                        }
+                    }
+                }
+            }
+            if (item.lastWatchedAt != null || item.plays > 0) {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "◷  ${fmtDateTime(item.lastWatchedAt)} · ${item.plays} plays  ›",
+                    color = C.Muted, fontSize = 15.sp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+            }
+            Spacer(Modifier.height(20.dp))
+            // Rate / Lists / Comments / More circles
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                CircleAction("Rate", onClick = { showRate = true }) {
+                    Icon(Icons.Filled.Star, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                }
+                CircleAction("Lists", onClick = { toast = "Lists: use the Lists tab to manage" }) {
+                    Icon(Icons.Outlined.PlaylistAdd, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                }
+                Box {
+                    CircleAction("Comments", onClick = { toast = "Comments are read-only in TrackIt" }) {
+                        Icon(Icons.Outlined.ChatBubbleOutline, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                    }
+                    if (item.commentCount > 0) {
+                        Box(
+                            Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
+                                .clip(RoundedCornerShape(999.dp)).background(C.Accent)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text("${item.commentCount}", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                CircleAction("More", onClick = { showMore = true }) {
+                    Text("⌄", color = Color.White, fontSize = 26.sp)
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Column {
+                if (toast != null) {
+                    Text(
+                        toast!!, color = C.Accent, fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                // Synopsis
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Text("Synopsis", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        item.overview.ifBlank { "No synopsis available." },
+                        color = Color(0xFFC9CDD6), fontSize = 16.sp, lineHeight = 23.sp,
+                        maxLines = if (synopsisExpanded) Int.MAX_VALUE else 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (synopsisExpanded) "Less" else "More",
+                        color = C.Accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { synopsisExpanded = !synopsisExpanded }.padding(top = 6.dp),
+                    )
+                }
+            }
+        }
+        // Community ratings
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(16.dp)).background(C.Card)
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("↗", color = C.Accent, fontSize = 20.sp)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "Community ratings", color = Color.White, fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+                )
+                Text(String.format("%.1f", item.rating), color = C.Muted, fontSize = 16.sp)
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Filled.ChevronRight, null, tint = C.Muted)
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+        // Cast & Crew
+        if (cast.isNotEmpty()) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Cast & Crew  ⌄", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("See all", color = C.Accent, fontSize = 16.sp)
+                }
+                Spacer(Modifier.height(16.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    items(cast, key = { it.name + it.role }) { person ->
+                        Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (person.headshot != null) {
+                                CircleImage(person.headshot, Modifier.size(92.dp))
+                            } else {
+                                Box(
+                                    Modifier.size(92.dp).clip(CircleShape).background(C.Card2),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        person.name.firstOrNull()?.toString() ?: "?",
+                                        color = C.Muted, fontSize = 34.sp,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                person.name, color = Color.White, fontSize = 15.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                person.role, color = C.Muted, fontSize = 13.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(26.dp))
+            }
+        }
+        // Seasons
+        if (item.isShow && seasons.isNotEmpty()) {
+            item {
+                val remainingEps = (item.totalEps - item.watchedEps).coerceAtLeast(0)
+                val remainingMin = remainingEps * item.runtime
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Seasons  ⌄", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (remainingMin > 0) {
+                        Text(
+                            "~${remainingMin / 60}h ${remainingMin % 60}m remaining",
+                            color = C.Muted, fontSize = 15.sp,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+            items(seasons, key = { it.number }) { season ->
+                val progress = item.seasonProgress[season.number]
+                val watchedCount = progress?.first ?: 0
+                val total = progress?.second?.takeIf { it > 0 } ?: season.airedEpisodes
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.Card)
+                            .clickable {
+                                expandedSeason = if (expandedSeason == season.number) null else season.number
+                            }
+                            .padding(horizontal = 18.dp, vertical = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (season.number == 0) "Specials" else "Season ${season.number}",
+                            color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (total > 0 && watchedCount >= total) CheckBadge()
+                        else if (watchedCount > 0) PlayBadge()
+                        Spacer(Modifier.width(12.dp))
+                        TraktRating(season.rating)
+                        Spacer(Modifier.width(16.dp))
+                        Text(
+                            if (watchedCount > 0 && total > 0) "$watchedCount/$total"
+                            else "${season.episodeCount} eps",
+                            color = C.Muted, fontSize = 16.sp,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Filled.ChevronRight, null, tint = C.Muted)
+                    }
+                    AnimatedVisibility(expandedSeason == season.number) {
+                        Column(Modifier.padding(top = 6.dp)) {
+                            season.episodes.sortedBy { it.number }.forEach { ep ->
+                                EpisodeRow(store, item, ep) { ok ->
+                                    toast = if (ok) "Marked S${ep.season}E${ep.number} watched" else "Could not update Trakt"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(18.dp)) }
+        }
+        // Release dates (movie)
+        if (!item.isShow && item.released != null) {
+            item {
+                Text(
+                    "Release Dates  ⌄", color = Color.White, fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(18.dp)).background(C.Card)
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                ) {
+                    ReleaseRow("In theaters", item.country, fmtDate(item.released))
+                }
+                Spacer(Modifier.height(26.dp))
+            }
+        }
+        // More like this
+        if (related.isNotEmpty()) {
+            item { PosterRail(store, "More like this  ⌄", related, onOpen) }
+        }
+        // Videos
+        if (!item.trailer.isNullOrBlank()) {
+            item {
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    "Videos  ⌄", color = Color.White, fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    Modifier.padding(horizontal = 16.dp).fillMaxWidth(0.72f).height(190.dp)
+                        .clip(RoundedCornerShape(14.dp)).clickable {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.trailer)))
+                            }
+                        }
+                ) {
+                    Poster(item.fanart ?: item.poster, Modifier.fillMaxSize(), radius = 14)
+                    Box(
+                        Modifier.align(Alignment.Center).size(62.dp).clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                    }
+                    Text(
+                        "Trailer", color = Color.White, fontSize = 16.sp,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(14.dp),
+                    )
+                }
+            }
+        }
+        // Images
+        item {
+            Spacer(Modifier.height(26.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Images  ⌄", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                listOf("Backdrops", "Posters").forEachIndexed { i, label ->
+                    val selected = imageTab == i
+                    Row(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(if (selected) Color(0xFF2C3444) else Color.Transparent)
+                            .border(1.dp, C.Line, RoundedCornerShape(999.dp))
+                            .clickable { imageTab = i }
+                            .padding(horizontal = 18.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (selected) Text("✓ ", color = C.Accent, fontWeight = FontWeight.Bold)
+                        Text(label, color = if (selected) C.Accent else Color.White, fontSize = 16.sp)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            val img = if (imageTab == 0) item.fanart else item.poster
+            if (img != null) {
+                Poster(
+                    img,
+                    Modifier.padding(horizontal = 16.dp)
+                        .fillMaxWidth(if (imageTab == 0) 0.78f else 0.45f)
+                        .height(if (imageTab == 0) 210.dp else 300.dp),
+                    radius = 14,
+                )
+            }
+            Spacer(Modifier.height(26.dp))
+            Text(
+                "In lists  ⌄", color = Color.White, fontSize = 22.sp,
+                fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Lists containing this title appear in the Lists tab.",
+                color = C.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+    }
+
+    if (showRate) {
+        AlertDialog(
+            onDismissRequest = { showRate = false },
+            containerColor = C.Card,
+            title = { Text("Rate ${item.title}", color = Color.White) },
+            text = {
+                Column {
+                    (1..10).chunked(5).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { r ->
+                                Box(
+                                    Modifier.size(48.dp).clip(CircleShape)
+                                        .background(
+                                            if (store.ratingOf(item) == r) C.BlueBadge else C.Card2
+                                        )
+                                        .clickable {
+                                            store.rate(item, r) { ok ->
+                                                toast = if (ok) "Rated $r/10" else "Could not save rating"
+                                            }
+                                            showRate = false
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("$r", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRate = false }) { Text("Close", color = C.Accent) }
+            },
+        )
+    }
+    if (showMore) {
+        AlertDialog(
+            onDismissRequest = { showMore = false },
+            containerColor = C.Card,
+            title = { Text(item.title, color = Color.White) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MoreRow(if (isFavorite) "Remove from favourites" else "Add to favourites") {
+                        store.setFavorite(item, !isFavorite) { ok ->
+                            toast = if (ok) "Favourites updated" else "Could not update Trakt"
+                        }
+                        showMore = false
+                    }
+                    MoreRow(if (inWatchlist) "Remove from watchlist" else "Add to watchlist") {
+                        store.setWatchlist(item, !inWatchlist) { ok ->
+                            toast = if (ok) "Watchlist updated" else "Could not update Trakt"
+                        }
+                        showMore = false
+                    }
+                    if (item.isShow) {
+                        MoreRow("Drop show") {
+                            store.dropShow(item) { ok ->
+                                toast = if (ok) "Dropped" else "Could not update Trakt"
+                            }
+                            showMore = false
+                        }
+                    }
+                    if (isWatched) {
+                        MoreRow("Remove from watched") {
+                            store.removeWatched(item) { ok ->
+                                toast = if (ok) "Removed from watched" else "Could not update Trakt"
+                            }
+                            showMore = false
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMore = false }) { Text("Close", color = C.Accent) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun MoreRow(label: String, onClick: () -> Unit) {
+    Text(
+        label, color = Color.White, fontSize = 17.sp,
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 12.dp),
+    )
+}
+
+@Composable
+private fun GlassCircle(content: @Composable () -> Unit) {
+    Box(
+        Modifier.size(52.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+private fun Chip(label: String, bg: Color, fg: Color) {
+    Box(
+        Modifier.clip(RoundedCornerShape(8.dp)).background(bg)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(label, color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun ActionButton(
+    label: String, icon: @Composable () -> Unit, filled: Boolean,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
+    Row(
+        modifier.height(58.dp).clip(RoundedCornerShape(999.dp))
+            .background(if (filled) Color(0xFF33415E) else Color.Transparent)
+            .border(1.dp, Color(0xFF3A3D42), RoundedCornerShape(999.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        icon()
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = if (filled) C.Accent else Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun CircleAction(label: String, onClick: () -> Unit = {}, icon: @Composable () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(72.dp).clip(CircleShape)
+                .border(1.dp, Color(0xFF3A3D42), CircleShape)
+                .clickable { onClick() },
+            contentAlignment = Alignment.Center,
+        ) { icon() }
+        Spacer(Modifier.height(6.dp))
+        Text(label, color = Color.White, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun EpisodeRow(store: Store, show: MediaItem, ep: EpisodeItem, onDone: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF101114))
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Poster(ep.thumb ?: show.fanart, Modifier.size(96.dp, 56.dp), radius = 8)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "S%02dE%02d  %s".format(ep.season, ep.number, ep.title),
+                color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                listOfNotNull(
+                    ep.firstAired?.let { fmtDate(it) },
+                    if (ep.runtime > 0) "${ep.runtime} min" else null,
+                ).joinToString(" • "),
+                color = C.Muted, fontSize = 13.sp,
+            )
+        }
+        TraktRating(ep.rating, fontSize = 13)
+        Spacer(Modifier.width(10.dp))
+        Box(
+            Modifier.size(38.dp).clip(CircleShape).border(1.dp, C.Line, CircleShape)
+                .clickable { store.markWatched(show, ep.season, ep.number, onDone) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Check, "Mark episode watched", tint = C.Muted, modifier = Modifier.size(20.dp))
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+}
+
+@Composable
+private fun ReleaseRow(label: String, country: String?, date: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = Color.White, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        if (!country.isNullOrBlank()) {
+            Text(country.uppercase(), color = C.Muted, fontSize = 14.sp)
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(date, color = C.Muted, fontSize = 16.sp)
+    }
+}

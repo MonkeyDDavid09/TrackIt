@@ -4,4 +4,4 @@ app/build/
 local.properties
 *.keystore
 keystore.properties
-build.sh
+.kotlin/

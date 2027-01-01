@@ -1,0 +1,222 @@
+package io.github.monkeyddavid09.trackit
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import io.github.monkeyddavid09.trackit.data.CalendarEntry
+import io.github.monkeyddavid09.trackit.data.HistoryEntry
+import io.github.monkeyddavid09.trackit.data.MediaItem
+import io.github.monkeyddavid09.trackit.data.Store
+import io.github.monkeyddavid09.trackit.data.UserProfile
+import io.github.monkeyddavid09.trackit.ui.C
+import io.github.monkeyddavid09.trackit.ui.DetailScreen
+import io.github.monkeyddavid09.trackit.ui.LibraryScreen
+import io.github.monkeyddavid09.trackit.ui.LoginScreen
+import io.github.monkeyddavid09.trackit.ui.ProfileScreen
+import io.github.monkeyddavid09.trackit.ui.SearchScreen
+import io.github.monkeyddavid09.trackit.ui.SettingsScreen
+import io.github.monkeyddavid09.trackit.ui.StatsScreen
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+import java.time.LocalDate
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp-xhdpi")
+class ScreenshotTest {
+    @get:Rule val rule = createComposeRule()
+    private val outDir = File(System.getenv("TRACKIT_SHOTS") ?: "/tmp/trackit-shots").apply { mkdirs() }
+
+    private fun shot(name: String) {
+        rule.waitForIdle(); Thread.sleep(400); rule.waitForIdle()
+        val bmp: Bitmap = rule.onRoot().captureToImage().asAndroidBitmap()
+        FileOutputStream(File(outDir, "$name.png")).use {
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        println("SHOT $name ${bmp.width}x${bmp.height}")
+    }
+
+    private fun show(title: String, id: Long, rating: Double = 8.5) = MediaItem(
+        type = "show", traktId = id, title = title, year = 2023,
+        overview = "A gripping story that unfolds episode by episode, full of twists and turns.",
+        rating = rating, runtime = 45, genres = listOf("drama", "science-fiction"),
+        network = "HBO", status = "returning series", certification = "TV-MA",
+        airedEpisodes = 47, watched = true, plays = 21,
+        lastWatchedAt = "2027-01-01T10:00:00.000Z",
+        watchedEps = 21, totalEps = 47,
+        nextSeason = 2, nextEpisode = 9, nextTitle = "Hyena",
+        nextAired = "2016-06-14T01:00:00.000Z",
+        seasonProgress = mapOf(1 to (13 to 13), 2 to (8 to 13), 3 to (0 to 10), 4 to (0 to 11)),
+    )
+
+    private fun movie(title: String, id: Long) = MediaItem(
+        type = "movie", traktId = id, title = title, year = 2008,
+        overview = "A detective races against time to catch a killer before it is too late.",
+        rating = 7.8, runtime = 125, genres = listOf("crime", "thriller", "action"),
+        certification = "NR", released = "2008-02-14", watched = true, plays = 1,
+        lastWatchedAt = "2026-12-27T10:00:00.000Z",
+    )
+
+    @Composable
+    private fun seededStore(): Store {
+        val context = LocalContext.current
+        return androidx.compose.runtime.remember {
+            Store(context).apply {
+                loggedIn = true; loaded = true
+                profile = UserProfile("dr_example", "Example", null, "2026-10-01T00:00:00.000Z", "India")
+                watchedShows.addAll(listOf(show("12 Monkeys", 1), show("Black Clover", 2, 8.5), show("Harry Potter", 3, 8.8)))
+                watchedMovies.addAll(listOf(movie("The Chaser", 10), movie("Avengers: Doomsday", 11)))
+                watchlistMovies.add(movie("The Chaser", 10).apply { watched = false })
+                favoriteShows.add(show("Black Clover", 2))
+                trendingShows.addAll(watchedShows)
+                trendingMovies.addAll(watchedMovies)
+                val today = LocalDate.now()
+                calendarShows.add(
+                    CalendarEntry(
+                        today.plusDays(1).toString(), "show", show("Black Clover", 2),
+                        season = 2, episode = 14, episodeTitle = "Episode 14",
+                        firstAired = today.plusDays(1).toString() + "T10:00:00.000Z",
+                    )
+                )
+                repeat(60) { i ->
+                    history.add(
+                        HistoryEntry(
+                            watchedAt = today.minusDays((i % 30).toLong()).toString() + "T12:00:00.000Z",
+                            type = if (i % 5 == 0) "movie" else "episode",
+                            traktId = (i % 3 + 1).toLong(), title = "12 Monkeys",
+                            year = 2015, season = 2, episode = i % 13 + 1,
+                            runtime = 45, genres = listOf("drama"),
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun capture_library() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    LibraryScreen(store, onOpen = {}, onSearch = {}, onOpenLists = {})
+                }
+            }
+        }
+        shot("01-library-watching")
+    }
+
+    @Test
+    fun capture_search() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    SearchScreen(store) {}
+                }
+            }
+        }
+        shot("02-search")
+    }
+
+    @Test
+    fun capture_profile() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    ProfileScreen(store, onOpen = {}, onSettings = {}, onStats = {})
+                }
+            }
+        }
+        shot("03-profile")
+    }
+
+    @Test
+    fun capture_stats() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    StatsScreen(store, onBack = {}, onOpen = {})
+                }
+            }
+        }
+        shot("04-stats")
+    }
+
+    @Test
+    fun capture_showDetail() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    DetailScreen(store, show("12 Monkeys", 1), onBack = {}, onOpen = {})
+                }
+            }
+        }
+        shot("05-show-detail")
+    }
+
+    @Test
+    fun capture_movieDetail() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    DetailScreen(store, movie("The Chaser", 10), onBack = {}, onOpen = {})
+                }
+            }
+        }
+        shot("06-movie-detail")
+    }
+
+    @Test
+    fun capture_settings() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    SettingsScreen(store, onBack = {}, onLogin = {})
+                }
+            }
+        }
+        shot("07-settings")
+    }
+
+    @Test
+    fun capture_login() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                LoginScreen(store, onBrowse = {})
+            }
+        }
+        shot("08-login")
+    }
+}

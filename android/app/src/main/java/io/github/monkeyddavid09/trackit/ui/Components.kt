@@ -1,0 +1,416 @@
+package io.github.monkeyddavid09.trackit.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import io.github.monkeyddavid09.trackit.data.MediaItem
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
+
+object C {
+    val Bg = Color(0xFF000000)
+    val NavyTop = Color(0xFF0B1B33)
+    val NavyMid = Color(0xFF081426)
+    val Card = Color(0xFF17181A)
+    val Card2 = Color(0xFF1E1F22)
+    val Pill = Color(0xFF24365A)
+    val PillLight = Color(0xFF2C4066)
+    val Segment = Color(0xFF2C2C2E)
+    val Text = Color(0xFFFFFFFF)
+    val Muted = Color(0xFF9AA3B2)
+    val Muted2 = Color(0xFF6E7684)
+    val Accent = Color(0xFFA8C7FA)
+    val Pink = Color(0xFFE93D82)
+    val Green = Color(0xFF22C55E)
+    val BlueBadge = Color(0xFF3D5AFE)
+    val Orange = Color(0xFFF97316)
+    val Red = Color(0xFFE5484D)
+    val Teal = Color(0xFF15919B)
+    val Line = Color(0xFF2A2C30)
+}
+
+@Composable
+fun Poster(url: String?, modifier: Modifier = Modifier, radius: Int = 10) {
+    val context = LocalContext.current
+    Box(modifier.clip(RoundedCornerShape(radius.dp)).background(C.Card2)) {
+        if (!url.isNullOrBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(context).data(url).crossfade(250).build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+fun CircleImage(url: String?, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Box(modifier.clip(CircleShape).background(C.Card2)) {
+        if (!url.isNullOrBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(context).data(url).crossfade(250).build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+fun RatingBadge(rating: Int, modifier: Modifier = Modifier) {
+    if (rating <= 0) return
+    Box(
+        modifier.size(24.dp).clip(CircleShape).background(C.BlueBadge),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("$rating", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+fun CheckBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(24.dp).clip(CircleShape).background(C.Green),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+    }
+}
+
+@Composable
+fun HeartBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(24.dp).clip(CircleShape).background(Color(0xFFE5484D)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.Favorite, null, tint = Color.White, modifier = Modifier.size(13.dp))
+    }
+}
+
+@Composable
+fun PlayBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(26.dp).clip(CircleShape).background(Color(0xFF1E88E5)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+fun BookmarkBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(24.dp).clip(CircleShape).background(Color(0xFFFFA726)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.Bookmark, null, tint = Color.White, modifier = Modifier.size(13.dp))
+    }
+}
+
+/** Pink Trakt-style rating: pink rounded square with white check + value. */
+@Composable
+fun TraktRating(value: Double, modifier: Modifier = Modifier, fontSize: Int = 15) {
+    if (value <= 0) return
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(C.Pink),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(
+            String.format("%.1f", value), color = C.Muted,
+            fontSize = fontSize.sp, fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+fun PosterWithBadges(
+    item: MediaItem, width: Int = 92, height: Int = 138,
+    userRating: Int = 0, showCheck: Boolean = false, showPlay: Boolean = false,
+    showBookmark: Boolean = false, showHeart: Boolean = false,
+) {
+    Box(Modifier.size(width.dp, height.dp)) {
+        Poster(item.poster, Modifier.fillMaxSize(), radius = 10)
+        Row(
+            Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp),
+            horizontalArrangement = Arrangement.spacedBy((-6).dp),
+        ) {
+            if (userRating > 0) RatingBadge(userRating)
+            if (showCheck) CheckBadge()
+            if (showHeart) HeartBadge()
+            if (showPlay) PlayBadge()
+            if (showBookmark) BookmarkBadge()
+        }
+    }
+}
+
+/** Starfield sparkle header background (library screens). */
+@Composable
+fun Starfield(modifier: Modifier = Modifier) {
+    val stars = remember {
+        val rnd = Random(42)
+        List(46) { Triple(rnd.nextFloat(), rnd.nextFloat(), rnd.nextFloat()) }
+    }
+    Box(
+        modifier.background(
+            Brush.verticalGradient(
+                listOf(C.NavyTop, C.NavyMid, Color(0xFF050B16), Color.Black)
+            )
+        )
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            stars.forEach { (x, y, s) ->
+                val cx = x * size.width
+                val cy = y * size.height * 0.85f
+                val r = 1f + s * 2.2f
+                val alpha = (0.25f + s * 0.55f) * (1f - y * 0.7f)
+                drawCircle(Color.White.copy(alpha = alpha * 0.5f), r * 2.2f, Offset(cx, cy))
+                drawCircle(Color.White.copy(alpha = alpha), r * 0.55f, Offset(cx, cy))
+            }
+            // a few 4-point sparkles
+            val sparkles = listOf(0.36f to 0.06f, 0.58f to 0.16f, 0.90f to 0.20f, 0.97f to 0.05f, 0.70f to 0.30f)
+            sparkles.forEach { (x, y) ->
+                val cx = x * size.width; val cy = y * size.height
+                val r = 15f
+                val path = Path().apply {
+                    moveTo(cx, cy - r)
+                    quadraticBezierTo(cx, cy, cx + r, cy)
+                    quadraticBezierTo(cx, cy, cx, cy + r)
+                    quadraticBezierTo(cx, cy, cx - r, cy)
+                    quadraticBezierTo(cx, cy, cx, cy - r)
+                    close()
+                }
+                drawPath(path, Color(0xFF8FA8CC).copy(alpha = 0.35f))
+            }
+        }
+    }
+}
+
+@Composable
+fun SectionHeader(title: String, count: Int? = null, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (count != null) "$title ($count)" else title,
+            color = C.Muted, fontSize = 21.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+        )
+        Text("⌄", color = C.Muted, fontSize = 20.sp)
+    }
+}
+
+@Composable
+fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFF1C1C1E)).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        options.forEachIndexed { i, label ->
+            val bg by animateColorAsState(
+                if (i == selected) C.Segment else Color.Transparent, tween(220), label = "seg"
+            )
+            Box(
+                Modifier.clip(RoundedCornerShape(999.dp)).background(bg)
+                    .clickable { onSelect(i) }
+                    .padding(horizontal = 22.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    label, fontSize = 16.sp,
+                    color = if (i == selected) Color.White else C.Muted,
+                    fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SubTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        tabs.forEachIndexed { i, label ->
+            Column(
+                Modifier.clickable { onSelect(i) }.padding(horizontal = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    label, fontSize = 17.sp, maxLines = 1,
+                    color = if (i == selected) Color.White else C.Muted,
+                    fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal,
+                )
+                Spacer(Modifier.height(7.dp))
+                val w by animateFloatAsState(
+                    if (i == selected) 1f else 0f,
+                    spring(stiffness = Spring.StiffnessMediumLow), label = "tabline",
+                )
+                Box(
+                    Modifier.height(3.dp).width((label.length * 9).dp)
+                        .alpha(w).clip(RoundedCornerShape(2.dp)).background(C.Accent)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
+    val anim by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(600), label = "prog")
+    Box(modifier.height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF2A2C30))) {
+        Box(
+            Modifier.fillMaxWidth(anim).height(5.dp)
+                .clip(RoundedCornerShape(3.dp)).background(C.Accent)
+        )
+    }
+}
+
+@Composable
+fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modifier, highlightMax: Boolean = true) {
+    val max = (values.maxOrNull() ?: 1).coerceAtLeast(1)
+    val maxIdx = values.indexOf(values.maxOrNull() ?: 0)
+    Row(
+        modifier.fillMaxWidth().height(150.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        values.forEachIndexed { i, v ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (v > 0) Text("$v", color = C.Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(4.dp))
+                val frac by animateFloatAsState(v.toFloat() / max, tween(700), label = "hist$i")
+                Box(
+                    Modifier.width(30.dp).height((4 + 92 * frac).dp)
+                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                        .background(
+                            if (highlightMax && i == maxIdx) Color(0xFFD6E4F7)
+                            else Color(0xFF3A3D42)
+                        )
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(labels.getOrElse(i) { "" }, color = C.Muted, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
+fun DonutChart(showFraction: Float, modifier: Modifier = Modifier) {
+    val anim by animateFloatAsState(showFraction, tween(900), label = "donut")
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = size.minDimension * 0.16f
+            val inset = stroke / 2 + 4f
+            val arcSize = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2)
+            val topLeft = Offset(inset, inset)
+            drawArc(
+                color = C.Teal, startAngle = -90f, sweepAngle = 360f * (1f - anim),
+                useCenter = false, topLeft = topLeft, size = arcSize,
+                style = Stroke(width = stroke),
+            )
+            drawArc(
+                color = Color(0xFFE5484D), startAngle = -90f + 360f * (1f - anim),
+                sweepAngle = 360f * anim, useCenter = false,
+                topLeft = topLeft, size = arcSize, style = Stroke(width = stroke),
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("${(anim * 100).toInt()}%", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+            Text("Shows", color = C.Muted, fontSize = 15.sp)
+        }
+    }
+}
+
+@Composable
+fun LineGraph(points: List<Float>, modifier: Modifier = Modifier, color: Color = Color(0xFFD6D9DF)) {
+    if (points.size < 2) { Box(modifier); return }
+    val max = (points.maxOrNull() ?: 1f).coerceAtLeast(0.001f)
+    Canvas(modifier) {
+        val stepX = size.width / (points.size - 1)
+        val path = Path()
+        points.forEachIndexed { i, v ->
+            val x = i * stepX
+            val y = size.height - (v / max) * size.height * 0.92f - 4f
+            if (i == 0) path.moveTo(x, y) else {
+                val prevX = (i - 1) * stepX
+                val prevY = size.height - (points[i - 1] / max) * size.height * 0.92f - 4f
+                path.cubicTo(prevX + stepX / 2, prevY, x - stepX / 2, y, x, y)
+            }
+        }
+        drawPath(path, color, style = Stroke(width = 3.5f))
+        val lastX = size.width
+        val lastY = size.height - (points.last() / max) * size.height * 0.92f - 4f
+        drawCircle(Color.White, 7f, Offset(lastX - 7f, lastY))
+    }
+}
+
+fun genreLabel(g: String): String = g.split("-").joinToString(" ") {
+    it.replaceFirstChar { c -> c.uppercase() }
+}.replace("Sci Fi", "Sci-Fi")
+
+fun statusLabel(s: String?): String? = when (s) {
+    "returning series" -> "Returning"
+    "ended" -> "Ended"
+    "canceled" -> "Canceled"
+    "in production" -> "In Production"
+    "planned" -> "Planned"
+    "released" -> "Released"
+    "post production" -> "Post Production"
+    else -> s?.replaceFirstChar { it.uppercase() }
+}
