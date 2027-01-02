@@ -92,11 +92,19 @@ fun parseAnimeFillerList(html: String): Map<Int, FillerType> {
                 "Recap Episodes", "Quick List", "Filler List",
             ).map { rest.indexOf(it, ignoreCase = true) }
                 .filter { it > 0 }.minOrNull() ?: minOf(rest.length, 4000)
-            val chunk = rest.substring(0, cut)
-                .substringBefore(" episodes are").substringBefore(" Episodes are")
+            // Leading range list only: "Anime Canon" is the last
+            // section and its chunk otherwise swallows "Jump to:
+            // 1 2 3 ..." + episode table = every ep as Canon,
+            // blocking filler (Shippuden/One Piece 0% bug).
+            val chunk = Regex("^\\s*:?\\s*([0-9][0-9,\\s\\-–]*)")
+                .find(rest)?.groupValues?.get(1)
+                ?: rest.substring(0, cut)
             parseEpisodeRanges(chunk).forEach { ep ->
-                // Mixed wins over canon/filler overlaps; first wins else.
-                if (ep !in out || type == FillerType.MIXED) out[ep] = type
+                // Precedence Canon < Mixed < Filler/Recap.
+                val existing = out[ep]
+                if (existing == null || existing == FillerType.CANON ||
+                    type == FillerType.FILLER || type == FillerType.RECAP
+                ) out[ep] = type
             }
             if (type != FillerType.CANON) break
         }
@@ -130,7 +138,7 @@ fun animeFillerSlug(title: String): String {
     // AFL slug quirks verified live: stopwords sometimes dropped.
     when (title.trim().lowercase()) {
         "attack on titan" -> return "attack-titan"
-        "boruto: naruto next generations", "boruto" -> return "boruto"
+        "boruto: naruto next generations", "boruto" -> return "boruto-naruto-next-generations"
         "naruto shippuden", "naruto: shippuden" -> return "naruto-shippuden"
     }
     return title.lowercase()
@@ -156,8 +164,11 @@ object FillerFetcher {
         if (slug.isBlank()) return null
         // Bundled snapshot for big anime: instant, offline, exact.
         bundledFiller(slug)?.let { return it }
+        if (slug == "boruto-naruto-next-generations") {
+            bundledFiller("boruto")?.let { return it }
+        }
         val prefs = context.getSharedPreferences("trackit_filler", Context.MODE_PRIVATE)
-        runCatching { prefs.getString(slug, null) }.getOrNull()?.let { raw ->
+        runCatching { prefs.getString("$slug:v2", null) }.getOrNull()?.let { raw ->
             val o = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
             if (o != null && System.currentTimeMillis() - o.l("ts") < CACHE_MS) {
                 val map = o.o("eps")?.entrySet()?.mapNotNull { (k, v) ->
@@ -203,7 +214,7 @@ object FillerFetcher {
                     map.forEach { (ep, type) -> addProperty(ep.toString(), type.name) }
                 })
             }
-            prefs.edit().putString(slug, o.toString()).apply()
+            prefs.edit().putString("$slug:v2", o.toString()).apply()
         }
         return FillerInfo(map, url = url)
     }
@@ -268,19 +279,26 @@ object FillerFetcher {
                     }
                 })
             }
-            prefs.edit().putString(animeFillerSlug(item.title), o.toString())
+            prefs.edit().putString(animeFillerSlug(item.title) + ":v2", o.toString())
                 .apply()
         }
         return FillerInfo(out, source = "MyAnimeList", url = url)
     }
 
+    // Jikan hangs ~20s then empty-replies (live-verified); cap it
+    // at 5s so it can never stall the filler section.
+    private val jikanHttp = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .build()
+
     private suspend fun getJson(url: String): JsonObject? =
         withContext(Dispatchers.IO) {
             runCatching {
                 val request = Request.Builder().url(url)
-                    .header("User-Agent", "trackit/2.0.0-alpha13")
+                    .header("User-Agent", "trackit/2.0.0-alpha14")
                     .build()
-                http.newCall(request).execute().use { resp ->
+                jikanHttp.newCall(request).execute().use { resp ->
                     if (!resp.isSuccessful) null
                     else resp.body?.string()?.let {
                         JsonParser.parseString(it).asJsonObject
