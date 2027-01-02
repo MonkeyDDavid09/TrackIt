@@ -84,6 +84,10 @@ class Store(context: Context) {
     var lastHistoryCount by mutableStateOf(prefs.getInt("lg_history", 0))
     /** True while a background/pull refresh runs (UI already painted). */
     val refreshing: Boolean get() = loading && loaded
+    /** Alpha18: pull-to-refresh spinner scoped to core refresh only,
+     *  cleared on core completion or 25s timeout — never hangs over
+     *  tabs through history/progress/poster backfill. */
+    var pullRefreshing by mutableStateOf(false)
     var lastSyncAt by mutableStateOf(prefs.getLong("last_sync_at", 0L))
     private var coreNetworkUsed = false
     var watchingSort by mutableStateOf(
@@ -131,6 +135,7 @@ class Store(context: Context) {
     var lastBackupAt by mutableStateOf(prefs.getLong("last_backup_at", 0L))
     // Cinopsys parity: primary metadata is TMDB-derived, Trakt is tracking.
     var useTraktMetadata by mutableStateOf(prefs.getBoolean("use_trakt_metadata", false))
+    var tmdbTokenOverride by mutableStateOf(prefs.getString(TmdbConfig.PREF_OVERRIDE, "") ?: "")
     var showStremio by mutableStateOf(prefs.getBoolean("btn_stremio", false))
     var showNuvio by mutableStateOf(prefs.getBoolean("btn_nuvio", false))
     var showPlex by mutableStateOf(prefs.getBoolean("btn_plex", false))
@@ -435,6 +440,27 @@ class Store(context: Context) {
      * else lazy Trakt search by IMDb id, else a constructed item so the
      * detail page still opens (ratings/availability key off IMDb).
      */
+    /** Alpha18: TMDB recommendation -> Trakt item (tracking stays Trakt). */
+    suspend fun resolveTmdbItem(candidate: MediaItem): MediaItem {
+        if (candidate.traktId > 0) return candidate
+        val tmdbId = candidate.tmdb ?: return candidate
+        (watchedMovies + watchlistMovies + favoriteMovies +
+            watchedShows + watchlistShows + favoriteShows)
+            .firstOrNull { it.tmdb == tmdbId }?.let { return it }
+        val type = candidate.type
+        val found = cachedTrakt("/search/tmdb/$tmdbId?type=$type")
+            as? com.google.gson.JsonArray
+        val obj = found?.firstOrNull()?.let { (it as? JsonObject).o(type) }
+        if (obj != null) {
+            val parsed = parseMedia(type, obj)
+            if (parsed.poster.isNullOrBlank()) parsed.poster = candidate.poster
+            if (parsed.fanart.isNullOrBlank()) parsed.fanart = candidate.fanart
+            parsed.watched = (watchedMovies + watchedShows).any { it.key == parsed.key }
+            return parsed
+        }
+        return candidate.copy(traktId = -tmdbId)
+    }
+
     suspend fun resolveFranchiseMember(member: FranchiseMember): MediaItem {
         val imdb = member.imdb
         val type = if (member.isShow) "show" else "movie"
@@ -530,7 +556,33 @@ class Store(context: Context) {
      *  only (no trending/profile/poster-backfill detour). */
     fun refresh() {
         if (!loggedIn || loading) return
+        pullRefreshing = true
+        scope.launch {
+            kotlinx.coroutines.delay(25_000)
+            pullRefreshing = false
+        }
         loadAll(force = true, trackingOnly = true)
+    }
+
+    /** Alpha18: Lists tab must load even after tracking-only refreshes. */
+    fun refreshLists() {
+        if (!loggedIn) return
+        scope.launch {
+            val arr = runCatching { cachedArray("/users/me/lists", true) }.getOrNull()
+            if (!arr.isNullOrEmpty()) {
+                lists.clear()
+                lists.addAll(arr.mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    TraktList(
+                        traktId = o.o("ids").l("trakt"),
+                        name = o.s("name") ?: "",
+                        description = o.s("description") ?: "",
+                        itemCount = o.i("item_count"),
+                        privacy = o.s("privacy") ?: "",
+                    )
+                })
+            }
+        }
     }
 
     /** Refresh on app resume when the last network sync is stale, so
@@ -608,9 +660,7 @@ class Store(context: Context) {
                 val fm = async { pagedArray("/sync/favorites/movies?extended=full,images", force, "favourites") }
                 val fs = async { pagedArray("/sync/favorites/shows?extended=full,images", force, "favourites") }
                 val dr = async { pagedArray("/users/hidden/dropped?extended=full,images", force, "dropped") }
-                val myLists = async {
-                    if (trackingOnly) emptyList() else cachedArray("/users/me/lists", force)
-                }
+                val myLists = async { cachedArray("/users/me/lists", force) }
 
                 val oldMovies = watchedMovies.associateBy { it.key }
                 val wmArr = wm.await()
@@ -696,8 +746,11 @@ class Store(context: Context) {
                 }
                 applyPersistedPosters()
 
-                if (!trackingOnly) { lists.clear()
-                lists.addAll(myLists.await().mapNotNull { el ->
+                // Alpha18: lists load on every sync; keep last-good
+                // when the fetch returns empty/fails (never paint 0).
+                val fetchedLists = myLists.await()
+                if (fetchedLists.isNotEmpty()) { lists.clear()
+                lists.addAll(fetchedLists.mapNotNull { el ->
                     val o = el as? JsonObject ?: return@mapNotNull null
                     TraktList(
                         traktId = o.o("ids").l("trakt"),
@@ -719,6 +772,7 @@ class Store(context: Context) {
                 // "final" numbers before it. Progress shows in syncStatus.
                 // Each stage isolated: one failure must not kill the rest
                 // (alpha4: history failure left posters grey + progress stale).
+                pullRefreshing = false // core lists landed; spinner done
                 runCatching { loadHistory(force) }
                 loaded = true
                 syncStatus = null
@@ -739,6 +793,7 @@ class Store(context: Context) {
                 error = "Could not load your library. Pull to retry."
             } finally {
                 loading = false
+                pullRefreshing = false
                 if (loaded) syncStatus = null
             }
             // Painted from cache and the last network sync is stale:
