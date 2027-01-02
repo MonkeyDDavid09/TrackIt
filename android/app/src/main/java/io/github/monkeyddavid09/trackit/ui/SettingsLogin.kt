@@ -266,7 +266,7 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(20.dp))
             Text(
-                "TrackIt 2.0.0-alpha11",
+                "TrackIt 2.0.0-alpha12",
                 color = C.Muted2, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 22.dp),
             )
@@ -1005,7 +1005,7 @@ private fun StoragePage(store: Store, toast: (String) -> Unit) {
 @Composable
 private fun SupportPage(store: Store) {
     val context = LocalContext.current
-    SettingTextRow("TrackIt 2.0.0-alpha11", "Movie & show tracking, Cinopsys-style")
+    SettingTextRow("TrackIt 2.0.0-alpha12", "Movie & show tracking, Cinopsys-style")
     SettingActionRow("Share TrackIt with your circle") {
         shareTrackItApp(context)
     }
@@ -1033,6 +1033,35 @@ private fun SupportPage(store: Store) {
             "JustWatch availability, Wikipedia/Wikidata/Sacnilk box office. " +
             "No API keys needed.",
     )
+    // Alpha12: last crash / guarded section failure, shareable for
+    // diagnosis. Nothing is sent anywhere unless the user shares it.
+    val lastCrash = io.github.monkeyddavid09.trackit.data.CrashLog.lastCrash(context)
+    val lastSection = io.github.monkeyddavid09.trackit.data.CrashLog.lastSectionError(context)
+    if (lastCrash != null || lastSection != null) {
+        SettingActionRow("Share last crash / error log") {
+            val text = listOfNotNull(
+                lastCrash?.let { "LAST CRASH\n$it" },
+                lastSection?.let { "LAST SECTION ERROR (app stayed open)\n$it" },
+            ).joinToString("\n\n")
+            runCatching {
+                context.startActivity(
+                    Intent.createChooser(
+                        Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "TrackIt crash log")
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        },
+                        "Share crash log",
+                    )
+                )
+            }
+        }
+        SettingActionRow("Clear crash log") {
+            io.github.monkeyddavid09.trackit.data.CrashLog.clear(context)
+        }
+    } else {
+        SettingTextRow("Crash log", "No crashes recorded on this device.")
+    }
     SettingTextRow(
         "Licenses",
         "Built with Kotlin, Jetpack Compose, Coil, OkHttp, Room and WorkManager " +
