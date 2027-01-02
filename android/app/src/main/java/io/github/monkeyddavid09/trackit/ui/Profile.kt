@@ -107,7 +107,7 @@ fun ProfileScreen(
 ) {
     val profile = store.profile
     var tab by remember { mutableStateOf(0) }
-    val tabs = listOf("Statistics", "Ratings", "Watch History", "Watched", "Watchlist", "Favourites")
+    val tabs = store.profileSectionOrder
     // Never paint zeros during/after a failed sync: last-good totals win
     // until fresh history lands.
     val episodes = store.history.count { it.type == "episode" }
@@ -118,7 +118,7 @@ fun ProfileScreen(
         .takeIf { it > 0 } ?: store.lastMovieMinutes
     val syncing = store.loading && store.history.isEmpty()
     LazyColumn(
-        Modifier.fillMaxSize().background(Color.Black),
+        Modifier.fillMaxSize().background(C.Bg),
         contentPadding = PaddingValues(bottom = 148.dp),
     ) {
         item {
@@ -133,9 +133,9 @@ fun ProfileScreen(
                         .padding(horizontal = 18.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
-                    Icon(Icons.Filled.Share, "Share", tint = Color.White, modifier = Modifier.size(24.dp))
+                    Icon(Icons.Filled.Share, "Share", tint = C.Text, modifier = Modifier.size(24.dp))
                     Icon(
-                        Icons.Filled.Settings, "Settings", tint = Color.White,
+                        Icons.Filled.Settings, "Settings", tint = C.Text,
                         modifier = Modifier.size(24.dp).clickable { onSettings() },
                     )
                 }
@@ -149,13 +149,13 @@ fun ProfileScreen(
                         Modifier.clip(RoundedCornerShape(999.dp)).background(C.Card2)
                             .padding(horizontal = 20.dp, vertical = 11.dp)
                     ) {
-                        Text("Edit profile", color = Color.White, fontSize = 13.sp, maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
+                        Text("Edit profile", color = C.Text, fontSize = 13.sp, maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
                     profile?.name?.ifBlank { profile.username } ?: "TrackIt",
-                    color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -177,7 +177,7 @@ fun ProfileScreen(
                     ).forEach { (count, label) ->
                         Text(
                             androidx.compose.ui.text.buildAnnotatedString {
-                                pushStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontWeight = FontWeight.Bold))
+                                pushStyle(androidx.compose.ui.text.SpanStyle(color = C.Text, fontWeight = FontWeight.Bold))
                                 append("$count")
                                 pop()
                                 append(" $label")
@@ -224,7 +224,7 @@ fun ProfileScreen(
         // Sticky tab bar: solid background so content never overlaps it.
         stickyHeader {
             LazyRow(
-                modifier = Modifier.fillMaxWidth().background(Color.Black)
+                modifier = Modifier.fillMaxWidth().background(C.Bg)
                     .statusBarsPadding()
                     .padding(top = 8.dp, bottom = 2.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -232,12 +232,12 @@ fun ProfileScreen(
             ) {
                 items(tabs.size) { i ->
                     Column(
-                        Modifier.clickable { if (i == 0) onStats() else tab = i },
+                        Modifier.clickable { if (tabs[i] == "Statistics") onStats() else tab = i },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
                             tabs[i], fontSize = 15.sp,
-                            color = if (tab == i) Color.White else C.Muted,
+                            color = if (tab == i) C.Text else C.Muted,
                             fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal,
                         )
                         Spacer(Modifier.height(7.dp))
@@ -252,24 +252,37 @@ fun ProfileScreen(
         }
         item { Spacer(Modifier.height(8.dp)) }
 
-        when (tab) {
-            0 -> {
-                // Tapping the Statistics tab itself opens Detailed Statistics.
-                item { RatingsSection(store, onSeeAll) }
-                item { WatchHistorySection(store, onOpen, onSeeAll) }
-                item { WatchedRails(store, onOpen, onSeeAll) }
+        // Profile sections in the user's Customization order. Statistics
+        // tab shows the following sections in that same order.
+        val selected = tabs.getOrElse(tab) { "Statistics" }
+        if (selected == "Statistics") {
+            tabs.filter { it != "Statistics" }.forEach { section ->
+                when (section) {
+                    "Ratings" -> item { RatingsSection(store, onSeeAll) }
+                    "Watch History" -> item { WatchHistorySection(store, onOpen, onSeeAll) }
+                    "Watched" -> item { WatchedRails(store, onOpen, onSeeAll) }
+                    "Watchlist" -> item {
+                        PosterRail(store, "Watchlist", store.watchlistMovies + store.watchlistShows, onOpen, onSeeAll = { onSeeAll("watchlist", "Watchlist") })
+                    }
+                    "Favourites" -> item {
+                        PosterRail(store, "Favourites", store.favoriteMovies + store.favoriteShows, onOpen, onSeeAll = { onSeeAll("favourites", "Favourites") })
+                    }
+                }
             }
-            1 -> item { RatingsSection(store, onSeeAll) }
-            2 -> {
-                item { WatchHistorySection(store, onOpen, onSeeAll) }
-                item { WatchedRails(store, onOpen, onSeeAll) }
-            }
-            3 -> item { WatchedRails(store, onOpen, onSeeAll) }
-            4 -> item {
-                PosterRail(store, "Watchlist", store.watchlistMovies + store.watchlistShows, onOpen, onSeeAll = { onSeeAll("watchlist", "Watchlist") })
-            }
-            else -> item {
-                PosterRail(store, "Favourites", store.favoriteMovies + store.favoriteShows, onOpen, onSeeAll = { onSeeAll("favourites", "Favourites") })
+        } else {
+            when (selected) {
+                "Ratings" -> item { RatingsSection(store, onSeeAll) }
+                "Watch History" -> {
+                    item { WatchHistorySection(store, onOpen, onSeeAll) }
+                    item { WatchedRails(store, onOpen, onSeeAll) }
+                }
+                "Watched" -> item { WatchedRails(store, onOpen, onSeeAll) }
+                "Watchlist" -> item {
+                    PosterRail(store, "Watchlist", store.watchlistMovies + store.watchlistShows, onOpen, onSeeAll = { onSeeAll("watchlist", "Watchlist") })
+                }
+                else -> item {
+                    PosterRail(store, "Favourites", store.favoriteMovies + store.favoriteShows, onOpen, onSeeAll = { onSeeAll("favourites", "Favourites") })
+                }
             }
         }
     }
@@ -284,7 +297,7 @@ private fun StatCard(label: String, value: String, onClick: () -> Unit = {}, mod
     ) {
         Text(label, color = C.Muted, fontSize = 13.sp, maxLines = 1, softWrap = false)
         Spacer(Modifier.height(4.dp))
-        Text(value, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Text(value, color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
     }
 }
 
@@ -298,7 +311,7 @@ private fun StatisticsPreview(store: Store, onStats: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Detailed Statistics", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("Detailed Statistics", color = C.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Total watch time ${fmtDurationLong(minutesOf(store))}",
@@ -363,11 +376,11 @@ fun WatchHistorySection(store: Store, onOpen: (MediaItem) -> Unit, onSeeAll: (St
                         )
                     )
                     Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                        Text(h.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(h.title, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         if (h.season != null && h.episode != null) {
                             Text(
                                 "S%02dE%02d".format(h.season, h.episode),
-                                color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp,
+                                color = C.Text.copy(alpha = 0.85f), fontSize = 13.sp,
                             )
                         }
                     }

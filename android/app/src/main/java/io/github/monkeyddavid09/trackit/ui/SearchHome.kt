@@ -84,14 +84,14 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
     }
 
     LazyColumn(
-        Modifier.fillMaxSize().background(Color.Black),
+        Modifier.fillMaxSize().background(C.Bg),
         contentPadding = PaddingValues(bottom = 144.dp),
     ) {
         item {
             Spacer(Modifier.height(52.dp))
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(14.dp)).background(Color(0xFF2C2C2E))
+                    .clip(RoundedCornerShape(14.dp)).background(C.Segment)
                     .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -104,7 +104,7 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
                     BasicTextField(
                         value = query, onValueChange = { query = it },
                         singleLine = true,
-                        textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                        textStyle = TextStyle(color = C.Text, fontSize = 15.sp),
                         cursorBrush = SolidColor(C.Accent),
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -134,7 +134,7 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
                 ) {
                     Icon(Icons.Filled.TrendingUp, null, tint = C.Accent, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text("Trending searches", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Trending searches", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.height(16.dp))
             }
@@ -145,14 +145,14 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "${index + 1}", color = Color.White, fontSize = 16.sp,
+                        "${index + 1}", color = C.Text, fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold, modifier = Modifier.width(36.dp),
                     )
                     Poster(item.poster, Modifier.size(52.dp, 78.dp), radius = 8)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            item.title, color = Color.White, fontSize = 15.sp,
+                            item.title, color = C.Text, fontSize = 15.sp,
                             lineHeight = 18.sp,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
@@ -220,7 +220,7 @@ fun PosterRail(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        item.title, color = Color.White, fontSize = 13.sp,
+                        item.title, color = C.Text, fontSize = 13.sp,
                         maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp,
                     )
                 }
@@ -240,7 +240,7 @@ fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit, 
         .sortedByDescending { it.lastWatchedAt ?: "" }.take(15)
     PullRefresh(store) {
     LazyColumn(
-        Modifier.fillMaxSize().background(Color.Black),
+        Modifier.fillMaxSize().background(C.Bg),
         contentPadding = PaddingValues(bottom = 144.dp),
     ) {
         item {
@@ -248,7 +248,7 @@ fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit, 
                 Starfield(Modifier.fillMaxWidth().height(300.dp))
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     Spacer(Modifier.height(56.dp))
-                    Text("TrackIt", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text("TrackIt", color = C.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         store.profile?.let { "Welcome back, ${it.name.ifBlank { it.username }}" }
@@ -258,7 +258,7 @@ fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit, 
                     Spacer(Modifier.height(20.dp))
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF2C2C2E)).clickable { onSearch() }
+                            .background(C.Segment).clickable { onSearch() }
                             .padding(horizontal = 16.dp, vertical = 15.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -291,7 +291,7 @@ fun ListsScreen(store: Store, onOpenList: (TraktList) -> Unit) {
     var showCreate by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     LazyColumn(
-        Modifier.fillMaxSize().background(Color.Black),
+        Modifier.fillMaxSize().background(C.Bg),
         contentPadding = PaddingValues(bottom = 144.dp),
     ) {
         item {
@@ -300,11 +300,11 @@ fun ListsScreen(store: Store, onOpenList: (TraktList) -> Unit) {
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     Spacer(Modifier.height(52.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Movies", color = Color(0xFF8E97A8), fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Text("Movies", color = C.Muted, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         Spacer(Modifier.width(20.dp))
-                        Text("Shows", color = Color(0xFF8E97A8), fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Text("Shows", color = C.Muted, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         Spacer(Modifier.weight(1f))
-                        Text("Lists", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Text("Lists", color = C.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                     Spacer(Modifier.height(20.dp))
                     Row(
@@ -313,22 +313,22 @@ fun ListsScreen(store: Store, onOpenList: (TraktList) -> Unit) {
                             .padding(horizontal = 18.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.Add, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Filled.Add, null, tint = C.Text, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("New list", color = Color.White, fontSize = 14.sp)
+                        Text("New list", color = C.Text, fontSize = 14.sp)
                     }
                     if (showCreate) {
                         Spacer(Modifier.height(14.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF2C2C2E)).padding(14.dp)
+                                    .background(C.Segment).padding(14.dp)
                             ) {
                                 if (newName.isEmpty()) Text("List name", color = C.Muted, fontSize = 14.sp)
                                 BasicTextField(
                                     value = newName, onValueChange = { newName = it },
                                     singleLine = true,
-                                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                                    textStyle = TextStyle(color = C.Text, fontSize = 14.sp),
                                     cursorBrush = SolidColor(C.Accent),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -375,7 +375,7 @@ fun ListsScreen(store: Store, onOpenList: (TraktList) -> Unit) {
                 }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(list.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(list.name, color = C.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     if (list.description.isNotBlank()) {
                         Text(list.description, color = C.Muted, fontSize = 13.sp, maxLines = 2)
                     }
@@ -405,7 +405,7 @@ fun ListDetailScreen(store: Store, list: TraktList, onOpen: (MediaItem) -> Unit,
         loading = false
     }
     LazyColumn(
-        Modifier.fillMaxSize().background(Color.Black),
+        Modifier.fillMaxSize().background(C.Bg),
         contentPadding = PaddingValues(bottom = 48.dp),
     ) {
         item {
@@ -415,11 +415,11 @@ fun ListDetailScreen(store: Store, list: TraktList, onOpen: (MediaItem) -> Unit,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "‹", color = Color.White, fontSize = 28.sp,
+                    "‹", color = C.Text, fontSize = 28.sp,
                     modifier = Modifier.clickable { onBack() }.padding(end = 14.dp),
                 )
                 Column {
-                    Text(list.name, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text(list.name, color = C.Text, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                     Text("${itemsState.size} items", color = C.Muted, fontSize = 13.sp)
                 }
             }

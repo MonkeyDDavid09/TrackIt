@@ -127,7 +127,7 @@ fun StatsScreen(
     }
 
     LazyColumn(
-        Modifier.fillMaxSize().background(Color.Black),
+        Modifier.fillMaxSize().background(C.Bg),
         contentPadding = PaddingValues(bottom = 60.dp),
     ) {
         item {
@@ -140,10 +140,10 @@ fun StatsScreen(
                     Modifier.size(44.dp).clip(CircleShape).border(1.dp, C.Line, CircleShape)
                         .clickable { onBack() },
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White) }
+                ) { Icon(Icons.Filled.ArrowBack, "Back", tint = C.Text) }
                 Spacer(Modifier.width(14.dp))
                 Text(
-                    "Detailed Statistics", color = Color.White, fontSize = 16.sp,
+                    "Detailed Statistics", color = C.Text, fontSize = 16.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -170,7 +170,7 @@ fun StatsScreen(
                         .clickable { showFilter = !showFilter },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Filled.FilterList, "Filter", tint = Color.White, modifier = Modifier.size(24.dp))
+                    Icon(Icons.Filled.FilterList, "Filter", tint = C.Text, modifier = Modifier.size(24.dp))
                 }
             }
             if (showFilter) {
@@ -206,7 +206,7 @@ fun StatsScreen(
                     ) {
                         Text(
                             label, fontSize = 15.sp, maxLines = 1, softWrap = false,
-                            color = if (period == i) Color.White else C.Muted,
+                            color = if (period == i) C.Text else C.Muted,
                             fontWeight = if (period == i) FontWeight.Bold else FontWeight.Normal,
                         )
                         Spacer(Modifier.height(7.dp))
@@ -234,7 +234,7 @@ fun StatsScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    fmtDurationLong(totalMin), color = Color.White,
+                    fmtDurationLong(totalMin), color = C.Text,
                     fontSize = 32.sp, fontWeight = FontWeight.Bold, lineHeight = 44.sp,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -291,7 +291,7 @@ fun StatsScreen(
         if (period > 0) {
             item {
                 StatsCard {
-                    Text("Year over year", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Year over year", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Text("So far, against the same days last year", color = C.Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(16.dp))
@@ -306,13 +306,13 @@ fun StatsScreen(
                         ((totalMin - lastYearMin) * 100 / lastYearMin).toInt() else 0
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF222326)).padding(18.dp)
+                            .background(C.Card).padding(18.dp)
                             .clickable { periodDrill("Watched — $periodLabel") }
                     ) {
                         Text("Watch time", color = C.Muted, fontSize = 13.sp)
                         Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(fmtDuration(totalMin), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                            Text(fmtDuration(totalMin), color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.width(14.dp))
                             Text(
                                 "${if (pct >= 0) "↑" else "↓"} ${kotlin.math.abs(pct)}%",
@@ -328,7 +328,7 @@ fun StatsScreen(
 
         item {
             StatsCard {
-                Text("Watch time split", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Watch time split", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(18.dp))
                 val splitTotal = movieMin + showMin
                 val frac = when {
@@ -358,7 +358,7 @@ fun StatsScreen(
         }
         item {
             StatsCard {
-                Text("Lately", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Lately", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(16.dp))
                 LatelyRow(store, 7, filterType) { period = 3; offset = 0 }
                 Spacer(Modifier.height(12.dp))
@@ -393,7 +393,7 @@ fun StatsScreen(
         item {
             Spacer(Modifier.height(14.dp))
             StatsCard {
-                Text("Your ratings", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Your ratings", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 val ratedItems = ratedTitles(store, filtered, filter, period)
                 val rated = ratedItems.map { store.ratingOf(it) }.filter { it > 0 }
                 Spacer(Modifier.height(6.dp))
@@ -451,7 +451,7 @@ private fun PeriodPicker(period: Int, offset: Int, today: LocalDate, onPick: (In
     ) {
         Text(
             when (period) { 1 -> "Pick a month"; 2 -> "Pick a year"; else -> "Pick a week" },
-            color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+            color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.height(10.dp))
         // two-column chip grid, scrollable via the page itself
@@ -460,14 +460,14 @@ private fun PeriodPicker(period: Int, offset: Int, today: LocalDate, onPick: (In
                 row.forEach { (o, label) ->
                     Box(
                         Modifier.weight(1f).clip(RoundedCornerShape(999.dp))
-                            .background(if (o == offset) C.Pill else Color(0xFF222326))
+                            .background(if (o == offset) C.Pill else C.Card)
                             .clickable { onPick(o) }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             label, fontSize = 13.sp, maxLines = 1,
-                            color = if (o == offset) C.Accent else Color.White,
+                            color = if (o == offset) C.Accent else C.Text,
                             fontWeight = if (o == offset) FontWeight.Bold else FontWeight.Normal,
                         )
                     }
@@ -500,7 +500,7 @@ private fun MiniCard(
     ) {
         Text(label, color = C.Muted, fontSize = 14.sp)
         Spacer(Modifier.height(6.dp))
-        Text(value, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.Bold, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
         Text(sub, color = C.Muted, fontSize = 13.sp)
     }
@@ -530,12 +530,12 @@ private fun LatelyRow(store: Store, days: Int, filterType: String, onClick: () -
     val pct = if (prev > 0) ((cur - prev) * 100 / prev).toInt() else 0
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF222326)).clickable { onClick() }.padding(18.dp)
+            .background(C.Card).clickable { onClick() }.padding(18.dp)
     ) {
         Text("Last $days days", color = C.Muted, fontSize = 13.sp)
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(fmtDuration(cur), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(fmtDuration(cur), color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(14.dp))
             Text(
                 "${if (pct >= 0) "↑" else "↓"} ${kotlin.math.abs(pct)}%",
@@ -571,7 +571,7 @@ private fun OverTimeCard(
     }
     StatsCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Over time", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("Over time", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             listOf("Plays", "Watch time").forEachIndexed { i, label ->
                 Column(
                     Modifier.clickable { mode = i }.padding(horizontal = 8.dp),
@@ -640,7 +640,7 @@ private fun YourDaysCard(hist: List<HistoryEntry>, onSeeAll: (String, String) ->
     var selected by remember { mutableStateOf<LocalDate?>(null) }
     StatsCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Your days", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("Your days", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(
                 "Calendar  ›", color = C.Accent, fontSize = 14.sp,
                 modifier = Modifier.clickable {
@@ -670,10 +670,10 @@ private fun YourDaysCard(hist: List<HistoryEntry>, onSeeAll: (String, String) ->
                                     .background(
                                         when {
                                             d == selected -> C.Accent
-                                            hasMovie && hasShow -> Color.White
+                                            hasMovie && hasShow -> C.Text
                                             hasShow -> Color(0xFFE5484D)
                                             hasMovie -> C.Teal
-                                            else -> Color(0xFF2A2C30)
+                                            else -> C.Line
                                         }
                                     )
                                     .clickable { selected = d }
@@ -688,8 +688,8 @@ private fun YourDaysCard(hist: List<HistoryEntry>, onSeeAll: (String, String) ->
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             LegendDot(C.Teal, "Movie")
             LegendDot(Color(0xFFE5484D), "Shows")
-            LegendDot(Color.White, "Both")
-            LegendDot(Color(0xFF2A2C30), "No watch")
+            LegendDot(C.Text, "Both")
+            LegendDot(C.Line, "No watch")
         }
         val watchedDays = byDay.keys.filterNotNull().size
         Spacer(Modifier.height(14.dp))
@@ -700,7 +700,7 @@ private fun YourDaysCard(hist: List<HistoryEntry>, onSeeAll: (String, String) ->
             val entries = byDay[sel].orEmpty()
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF222326))
+                    .background(C.Card)
                     .clickable {
                         onSeeAll(
                             "day:$sel",
@@ -711,7 +711,7 @@ private fun YourDaysCard(hist: List<HistoryEntry>, onSeeAll: (String, String) ->
             ) {
                 Text(
                     sel.format(DateTimeFormatter.ofPattern("EEEE, d MMM yyyy", Locale.ENGLISH)),
-                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -730,7 +730,7 @@ private fun YourDaysCard(hist: List<HistoryEntry>, onSeeAll: (String, String) ->
 private fun WhenYouWatchCard(hist: List<HistoryEntry>) {
     var selectedDow by remember { mutableStateOf<Int?>(null) }
     StatsCard {
-        Text("When you watch", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text("When you watch", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
         Text("Time of day", color = C.Muted, fontSize = 14.sp)
         Spacer(Modifier.height(12.dp))
@@ -772,7 +772,7 @@ private fun WhenYouWatchCard(hist: List<HistoryEntry>) {
                     modifier = Modifier.clickable { selectedDow = i },
                 ) {
                     if (selectedDow == i) {
-                        Text("%,d".format(v), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("%,d".format(v), color = C.Text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
                     }
                     Box(
@@ -782,8 +782,8 @@ private fun WhenYouWatchCard(hist: List<HistoryEntry>) {
                             .background(
                                 when {
                                     selectedDow == i -> C.Accent
-                                    v == max -> Color(0xFFD6E4F7)
-                                    else -> Color(0xFF5A6272)
+                                    v == max -> C.Accent
+                                    else -> C.Muted2
                                 }
                             )
                     )
@@ -820,7 +820,7 @@ private fun HallOfFameCard(
     val oldest = titles.filter { it.year != null }.minByOrNull { it.year!! }
     val newest = titles.maxByOrNull { it.lastWatchedAt ?: "" }
     StatsCard {
-        Text("Hall of fame", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text("Hall of fame", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(18.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -831,7 +831,7 @@ private fun HallOfFameCard(
             },
         ) {
             Box(
-                Modifier.size(52.dp).clip(CircleShape).background(Color(0xFF2C2C2E)),
+                Modifier.size(52.dp).clip(CircleShape).background(C.Segment),
                 contentAlignment = Alignment.Center,
             ) { Text("▦", color = C.Muted, fontSize = 18.sp) }
             Spacer(Modifier.width(16.dp))
@@ -839,18 +839,18 @@ private fun HallOfFameCard(
                 Text("Biggest day", color = C.Muted, fontSize = 13.sp)
                 Text(
                     biggest?.key?.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)) ?: "—",
-                    color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                    color = C.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold,
                 )
             }
             Text(
                 fmtDuration(biggest?.value?.sumOf { it.runtime }?.toLong() ?: 0),
-                color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold,
             )
         }
         Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(52.dp).clip(CircleShape).background(Color(0xFF2C2C2E)),
+                Modifier.size(52.dp).clip(CircleShape).background(C.Segment),
                 contentAlignment = Alignment.Center,
             ) { Text("↗", color = C.Muted, fontSize = 18.sp) }
             Spacer(Modifier.width(16.dp))
@@ -858,12 +858,12 @@ private fun HallOfFameCard(
                 Text("Best streak", color = C.Muted, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     repeat(minOf(bestStreak, 14)) {
-                        Box(Modifier.size(11.dp).clip(CircleShape).background(Color(0xFF5A6272)))
+                        Box(Modifier.size(11.dp).clip(CircleShape).background(C.Muted2))
                     }
                     if (bestStreak > 14) Text("+${bestStreak - 14}", color = C.Muted, fontSize = 12.sp)
                 }
             }
-            Text("$bestStreak days", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("$bestStreak days", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
         if (oldest != null && newest != null) {
             Spacer(Modifier.height(22.dp))
@@ -882,7 +882,7 @@ private fun HallOfFameCard(
                         color = C.Muted, fontSize = 14.sp,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Box(Modifier.fillMaxWidth().height(2.dp).background(Color(0xFF3A3D42)))
+                    Box(Modifier.fillMaxWidth().height(2.dp).background(C.Line))
                 }
                 Poster(
                     newest.poster,
@@ -908,7 +908,7 @@ private fun MarathonsCard(store: Store, hist: List<HistoryEntry>, onOpen: (Media
             .sortedByDescending { it.third }.take(5)
     }
     StatsCard {
-        Text("Longest marathons", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text("Longest marathons", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
         if (marathons.isEmpty()) Text("No episode marathons in this period", color = C.Muted, fontSize = 14.sp)
         marathons.forEach { (date, entry, count) ->
@@ -921,14 +921,14 @@ private fun MarathonsCard(store: Store, hist: List<HistoryEntry>, onOpen: (Media
                 Poster(entry.poster, Modifier.size(62.dp, 93.dp), radius = 8)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(entry.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(entry.title, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         date?.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)) ?: "",
                         color = C.Muted, fontSize = 13.sp,
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("$count", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text("$count", color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     Text("episodes", color = C.Muted, fontSize = 13.sp)
                 }
             }
@@ -969,7 +969,7 @@ private fun MostPlayedCard(store: Store, hist: List<HistoryEntry>, filter: Int, 
         .take(12)
     Column(Modifier.padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Most played", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("Most played", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             SegTabs(listOf("Movies", "Shows"), seg) { seg = it }
         }
         Spacer(Modifier.height(14.dp))
@@ -990,10 +990,10 @@ private fun MostPlayedCard(store: Store, hist: List<HistoryEntry>, filter: Int, 
                         )
                     )
                     Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-                        Text("×%,d".format(plays), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("×%,d".format(plays), color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         Text(
                             fmtDuration(plays.toLong() * item.runtime),
-                            color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp,
+                            color = C.Text.copy(alpha = 0.85f), fontSize = 13.sp,
                         )
                     }
                 }
@@ -1015,7 +1015,7 @@ private fun HighestRatedCard(
         .take(12)
     Column(Modifier.padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Highest rated", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("Highest rated", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             SegTabs(listOf("Movies", "Shows"), seg) { seg = it }
         }
         Spacer(Modifier.height(14.dp))
@@ -1059,7 +1059,7 @@ private fun TasteCard(
     val showGenres = genreCounts(titles.filter { it.isShow })
     StatsCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Your taste", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("Your taste", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(18.dp))
             listOf("Most watched", "Highest rated").forEachIndexed { i, label ->
                 Column(
@@ -1112,7 +1112,7 @@ private fun GenreBars(genres: List<Pair<String, Int>>, onClick: (String) -> Unit
         Column(Modifier.clickable { onClick(genre) }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    genreLabel(genre), color = Color.White, fontSize = 14.sp,
+                    genreLabel(genre), color = C.Text, fontSize = 14.sp,
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text("$count", color = C.Muted, fontSize = 13.sp)
@@ -1120,11 +1120,11 @@ private fun GenreBars(genres: List<Pair<String, Int>>, onClick: (String) -> Unit
             Spacer(Modifier.height(5.dp))
             Box(
                 Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
-                    .background(Color(0xFF2A2C30))
+                    .background(C.Line)
             ) {
                 Box(
                     Modifier.fillMaxWidth(count.toFloat() / max).height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)).background(Color(0xFF8E97A8))
+                        .clip(RoundedCornerShape(3.dp)).background(C.Muted)
                 )
             }
             Spacer(Modifier.height(13.dp))
@@ -1142,7 +1142,7 @@ private fun DecadesCard(
         titles.mapNotNull { it.year }.groupBy { it / 10 * 10 }.toSortedMap()
     }
     StatsCard {
-        Text("Through the decades", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text("Through the decades", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(18.dp))
         val max = (decades.values.maxOfOrNull { it.size } ?: 1).coerceAtLeast(1)
         Row(
@@ -1157,14 +1157,14 @@ private fun DecadesCard(
                         onSeeAll("decade:$decade", "${decade}s")
                     },
                 ) {
-                    Text("${list.size}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("${list.size}", color = C.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(5.dp))
                     Box(
                         Modifier.width(44.dp)
                             .height((8 + 105 * list.size / max).dp)
                             .clip(RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp))
                             .background(
-                                if (list.size == max) Color(0xFFD6E4F7) else Color(0xFF3A3D42)
+                                if (list.size == max) C.Accent else C.Line
                             )
                     )
                     Spacer(Modifier.height(8.dp))
@@ -1187,7 +1187,7 @@ private fun RecentlyWatchedCard(
     }
     Column(Modifier.padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Recently watched", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("Recently watched", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(
                 "See all titles  ›", color = C.Accent, fontSize = 14.sp,
                 modifier = Modifier.clickable { onSeeAll() },
@@ -1220,7 +1220,7 @@ private fun AtAGlanceCard(store: Store, hist: List<HistoryEntry>, filter: Int) {
     val first = hist.minByOrNull { it.watchedAt }
     val latest = hist.maxByOrNull { it.watchedAt }
     StatsCard {
-        Text("At a glance", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text("At a glance", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         GlanceRow("Avg runtime", "$avgRuntime min")
         GlanceRow("Longest movie", longest?.let { "${it.runtime} min\n${it.title}" } ?: "—")
@@ -1257,7 +1257,7 @@ private fun GlanceRow(label: String, value: String, last: Boolean = false) {
     ) {
         Text(label, color = C.Muted, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Text(
-            value, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+            value, color = C.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold,
             lineHeight = 20.sp,
         )
     }

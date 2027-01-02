@@ -56,6 +56,13 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/** Title sort key; optionally ignores leading articles (Settings). */
+fun sortKey(title: String, ignoreArticles: Boolean): String {
+    val lower = title.lowercase()
+    if (!ignoreArticles) return lower
+    return lower.removePrefix("the ").removePrefix("a ").removePrefix("an ")
+}
+
 fun fmtDate(iso: String?): String {
     if (iso.isNullOrBlank()) return ""
     return runCatching {
@@ -106,7 +113,7 @@ fun MediaListRow(
             }
             Spacer(Modifier.height(3.dp))
             Text(
-                item.title, color = Color.White, fontSize = 17.sp,
+                item.title, color = C.Text, fontSize = 17.sp,
                 fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             if (item.overview.isNotBlank()) {
@@ -134,7 +141,7 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    item.title, color = Color.White, fontSize = 15.sp,
+                    item.title, color = C.Text, fontSize = 15.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -160,7 +167,7 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF14161A))
+                        .background(C.Card)
                         .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -201,8 +208,13 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
             Spacer(Modifier.height(8.dp))
             val left = (item.totalEps - item.watchedEps).coerceAtLeast(0)
             Text(
-                if (left == 0 && item.totalEps > 0) "${item.watchedEps}/${item.totalEps} • Caught up"
-                else "${item.watchedEps}/${item.totalEps} • $left to watch",
+                when {
+                    store.trackProgressAs == "Percentage" && item.totalEps > 0 ->
+                        "${(frac * 100).toInt()}% watched • $left to watch"
+                    left == 0 && item.totalEps > 0 ->
+                        "${item.watchedEps}/${item.totalEps} • Caught up"
+                    else -> "${item.watchedEps}/${item.totalEps} • $left to watch"
+                },
                 color = C.Muted, fontSize = 13.sp,
             )
         }
@@ -226,9 +238,9 @@ fun SortBar(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.SwapVert, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(Icons.Filled.SwapVert, null, tint = C.Text, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(sortLabel, color = Color.White, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                Text(sortLabel, color = C.Text, fontSize = 13.sp, maxLines = 1, softWrap = false)
                 Spacer(Modifier.width(8.dp))
                 SectionChevron()
             }
@@ -241,7 +253,7 @@ fun SortBar(
                         text = {
                             Text(
                                 opt,
-                                color = if (opt == sortLabel) C.Accent else Color.White,
+                                color = if (opt == sortLabel) C.Accent else C.Text,
                                 fontSize = 14.sp,
                                 fontWeight = if (opt == sortLabel) FontWeight.Bold else FontWeight.Normal,
                             )
@@ -258,10 +270,10 @@ fun SortBar(
             horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Filled.FilterList, null, tint = Color.White, modifier = Modifier.size(22.dp))
-            Icon(Icons.Filled.ViewList, null, tint = Color.White, modifier = Modifier.size(22.dp))
+            Icon(Icons.Filled.FilterList, null, tint = C.Text, modifier = Modifier.size(22.dp))
+            Icon(Icons.Filled.ViewList, null, tint = C.Text, modifier = Modifier.size(22.dp))
             Icon(
-                Icons.Filled.Search, null, tint = Color.White,
+                Icons.Filled.Search, null, tint = C.Text,
                 modifier = Modifier.size(22.dp).clickable { onSearch() },
             )
         }
@@ -275,7 +287,7 @@ fun EmptyState(title: String, subtitle: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(60.dp))
-        Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, color = C.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         Text(subtitle, color = C.Muted, fontSize = 13.sp)
     }
@@ -284,36 +296,48 @@ fun EmptyState(title: String, subtitle: String) {
 @Composable
 fun LibraryScreen(
     store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit,
-    onOpenLists: () -> Unit, initialTop: Int = 1, initialShowTab: Int = 0,
+    onOpenLists: () -> Unit, initialTop: Int = -1, initialShowTab: Int = 0,
 ) {
-    var top by remember { mutableStateOf(initialTop) } // 0 Movies 1 Shows 2 Lists
+    // Content types order/visibility + default category (Customization).
+    val contentTypes = store.contentOrder.filter { it !in store.contentHidden }
+    var topLabel by remember {
+        mutableStateOf(
+            when (initialTop) {
+                0 -> "Movies"; 2 -> "Lists"
+                1 -> "Shows"
+                else -> store.defaultCategory
+            }.takeIf { it in contentTypes && it != "Lists" }
+                ?: contentTypes.firstOrNull { it != "Lists" } ?: "Shows"
+        )
+    }
+    val top = if (topLabel == "Movies") 0 else 1
     var showTab by remember { mutableStateOf(initialShowTab) }
     var movieTab by remember { mutableStateOf(0) }
-    val showTabs = listOf("Watching", "Watchlist", "Watched", "Calendar", "Dropped")
-    val movieTabs = listOf("Watchlist", "Watched", "Calendar", "Dropped")
+    val showTabs = store.progressTabOrder
+    val movieTabs = store.progressTabOrder.filter { it != "Watching" }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(C.Bg)) {
         Starfield(Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize()) {
             // Solid sticky header: list content scrolls below Movies/Shows/
             // Lists + sub-tabs, never under/through them (alpha6).
-            Column(Modifier.fillMaxWidth().background(Color(0xFF0A1428))) {
+            Column(Modifier.fillMaxWidth().background(C.HeaderBg)) {
             Spacer(Modifier.height(52.dp))
             // Big top tabs
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                listOf("Movies", "Shows", "Lists").forEachIndexed { i, label ->
-                    if (i == 2) Spacer(Modifier.weight(1f))
+                contentTypes.forEachIndexed { i, label ->
+                    if (label == "Lists" && i > 0) Spacer(Modifier.weight(1f))
                     Text(
                         label, fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1, softWrap = false,
-                        color = if (top == i) Color.White else Color(0xFF8E97A8),
+                        color = if (topLabel == label) C.Text else C.Muted,
                         modifier = Modifier.clickable {
-                            if (i == 2) onOpenLists() else top = i
-                        }.padding(end = if (i < 2) 20.dp else 0.dp),
+                            if (label == "Lists") onOpenLists() else topLabel = label
+                        }.padding(end = 20.dp),
                     )
                 }
             }
@@ -324,41 +348,41 @@ fun LibraryScreen(
             }
 
             AnimatedContent(
-                targetState = top to if (top == 1) showTab else movieTab,
+                targetState = topLabel to if (top == 1) showTabs.getOrElse(showTab) { "Watching" }
+                    else movieTabs.getOrElse(movieTab) { "Watchlist" },
                 transitionSpec = {
-                    // Clean full slide like Cinopsys, no crossfade ghost-overlap.
                     slideInHorizontally(tween(300)) { it } togetherWith
                         slideOutHorizontally(tween(300)) { -it }
                 },
                 label = "library",
             ) { (t, tab) ->
                 when {
-                    t == 1 && tab == 0 -> WatchingList(store, onOpen, onSearch)
-                    t == 1 && tab == 1 -> SimpleList(
+                    t == "Shows" && tab == "Watching" -> WatchingList(store, onOpen, onSearch)
+                    t == "Shows" && tab == "Watchlist" -> SimpleList(
                         store, store.watchlistShows, "Recently added", onOpen, onSearch,
                         subtitle = { listOfNotNull(it.network, it.year?.toString()).joinToString(" • ") },
                         showBookmark = true,
                     )
-                    t == 1 && tab == 2 -> SimpleList(
+                    t == "Shows" && tab == "Watched" -> SimpleList(
                         store, store.watchedShows, "Last watched", onOpen, onSearch,
                         subtitle = { listOfNotNull(it.network, it.year?.toString()).joinToString(" • ") },
                         showCheck = true,
                     )
-                    t == 1 && tab == 3 -> CalendarList(store, shows = true, onOpen = onOpen, onSearch = onSearch)
-                    t == 1 && tab == 4 -> SimpleList(
+                    t == "Shows" && tab == "Calendar" -> CalendarList(store, shows = true, onOpen = onOpen, onSearch = onSearch)
+                    t == "Shows" && tab == "Dropped" -> SimpleList(
                         store, store.droppedShows, "Date dropped", onOpen, onSearch,
                         subtitle = { listOfNotNull(it.network, it.year?.toString()).joinToString(" • ") },
                         trailing = { it.droppedAt?.let { d -> "Dropped ${fmtDate(d)}" } },
                     )
-                    t == 0 && tab == 0 -> SimpleList(
+                    t == "Movies" && tab == "Watchlist" -> SimpleList(
                         store, store.watchlistMovies, "Recently added", onOpen, onSearch,
                         subtitle = { fmtDate(it.released) }, showBookmark = true,
                     )
-                    t == 0 && tab == 1 -> SimpleList(
+                    t == "Movies" && tab == "Watched" -> SimpleList(
                         store, store.watchedMovies, "Last watched", onOpen, onSearch,
                         subtitle = { fmtDate(it.lastWatchedAt) }, showCheck = true,
                     )
-                    t == 0 && tab == 2 -> CalendarList(store, shows = false, onOpen = onOpen, onSearch = onSearch)
+                    t == "Movies" && tab == "Calendar" -> CalendarList(store, shows = false, onOpen = onOpen, onSearch = onSearch)
                     else -> SimpleList(
                         store, store.droppedMovies, "Date dropped", onOpen, onSearch,
                         subtitle = { fmtDate(it.released) },
@@ -414,6 +438,21 @@ private fun WatchingList(store: Store, onOpen: (MediaItem) -> Unit, onSearch: ()
                 if (s != null && e != null) store.markWatched(item, s, e)
             })
         }
+        // Hide Caught Up OFF: caught-up returning shows get their own
+        // section below In Progress (never mixed into it).
+        if (!store.hideCaughtUp) {
+            val caughtUp = store.watchedShows.filter { show ->
+                show.key !in store.droppedKeySet && show.plays > 0 &&
+                    show.totalEps > 0 && show.watchedEps >= show.totalEps &&
+                    show.status == "returning series"
+            }.sortedByDescending { it.lastWatchedAt ?: "" }
+            if (caughtUp.isNotEmpty()) {
+                item { SectionHeader("Caught Up", caughtUp.size) }
+                items(caughtUp, key = { "cu:" + it.key }) { item ->
+                    WatchingCard(store, item, onClick = { onOpen(item) }, onMarkNext = {})
+                }
+            }
+        }
     }
     }
 }
@@ -431,7 +470,7 @@ private fun SimpleList(
         "Last watched" -> items.sortedByDescending { it.lastWatchedAt ?: "" }
         "Recently added" -> items.sortedByDescending { it.listedAt ?: it.lastUpdatedAt ?: "" }
         "Date dropped" -> items.sortedByDescending { it.droppedAt ?: "" }
-        "Title A–Z" -> items.sortedBy { it.title.lowercase() }
+        "Title A–Z" -> items.sortedBy { sortKey(it.title, store.ignoreArticles) }
         "Rating" -> items.sortedByDescending { it.rating }
         "Year" -> items.sortedByDescending { it.year ?: 0 }
         else -> items
@@ -526,10 +565,10 @@ private fun CalendarList(store: Store, shows: Boolean, onOpen: (MediaItem) -> Un
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    Icon(Icons.Filled.FilterList, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                    Icon(Icons.Filled.ViewList, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Filled.FilterList, null, tint = C.Text, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Filled.ViewList, null, tint = C.Text, modifier = Modifier.size(22.dp))
                     Icon(
-                        Icons.Filled.Search, null, tint = Color.White,
+                        Icons.Filled.Search, null, tint = C.Text,
                         modifier = Modifier.size(22.dp).clickable { onSearch() },
                     )
                 }
@@ -559,7 +598,7 @@ private fun CalendarRow(store: Store, e: CalendarEntry, upcoming: Boolean, onCli
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    item.title, color = Color.White, fontSize = 17.sp,
+                    item.title, color = C.Text, fontSize = 17.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -569,7 +608,7 @@ private fun CalendarRow(store: Store, e: CalendarEntry, upcoming: Boolean, onCli
                 Spacer(Modifier.height(10.dp))
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF14161A))
+                        .background(C.Card)
                         .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -584,7 +623,7 @@ private fun CalendarRow(store: Store, e: CalendarEntry, upcoming: Boolean, onCli
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                badge.first, color = Color.Black, fontSize = 12.sp,
+                                badge.first, color = C.Bg, fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold, maxLines = 1,
                             )
                         }

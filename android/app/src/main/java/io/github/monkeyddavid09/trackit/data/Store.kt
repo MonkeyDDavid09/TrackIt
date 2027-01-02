@@ -19,6 +19,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 class Store(context: Context) {
+    val appContext: Context = context.applicationContext
     val secure = SecureStore(context)
     val trakt = TraktClient(secure)
     private val db = TrackItDb.get(context)
@@ -74,17 +75,142 @@ class Store(context: Context) {
     // settings (persisted)
     var defaultTab by mutableStateOf(prefs.getString("default_tab", "library") ?: "library")
     var showSpecials by mutableStateOf(prefs.getBoolean("show_specials", true))
-    var hideCaughtUp by mutableStateOf(prefs.getBoolean("hide_caught_up", false))
+    var hideCaughtUp by mutableStateOf(prefs.getBoolean("hide_caught_up", true))
     var accentName by mutableStateOf(prefs.getString("accent", "Blue") ?: "Blue")
     var notifications by mutableStateOf(prefs.getBoolean("notifications", false))
     var crashReports by mutableStateOf(prefs.getBoolean("crash_reports", false))
     var use24h by mutableStateOf(prefs.getBoolean("use24h", false))
+
+    // ---- alpha9 settings (all persisted, all applied — no dead toggles) ----
+    var themeName by mutableStateOf(prefs.getString("theme", "Dark") ?: "Dark")
+    var seasonalTheme by mutableStateOf(prefs.getString("seasonal_theme", "Off") ?: "Off")
+    var liquidGlass by mutableStateOf(prefs.getBoolean("liquid_glass", false))
+    var bgGradients by mutableStateOf(prefs.getBoolean("bg_gradients", true))
+    var haptics by mutableStateOf(prefs.getBoolean("haptics", true))
+    var badgeRating by mutableStateOf(prefs.getBoolean("badge_rating", true))
+    var badgeCheck by mutableStateOf(prefs.getBoolean("badge_check", true))
+    var badgeBookmark by mutableStateOf(prefs.getBoolean("badge_bookmark", true))
+    var badgeHeart by mutableStateOf(prefs.getBoolean("badge_heart", true))
+    var widgetOpacity by mutableStateOf(prefs.getFloat("widget_opacity", 0.92f))
+    var appIcon by mutableStateOf(prefs.getString("app_icon", "Default") ?: "Default")
+    var defaultCategory by mutableStateOf(prefs.getString("default_category", "Shows") ?: "Shows")
+    var language by mutableStateOf(prefs.getString("language", "English") ?: "English")
+    var region by mutableStateOf(prefs.getString("region", "India") ?: "India")
+    var animeTitleLang by mutableStateOf(prefs.getString("anime_title_lang", "English") ?: "English")
+    var ignoreArticles by mutableStateOf(prefs.getBoolean("ignore_articles", false))
+    var trackProgressAs by mutableStateOf(prefs.getString("track_progress_as", "Episodes") ?: "Episodes")
+    var confirmDeletions by mutableStateOf(prefs.getBoolean("confirm_deletions", false))
+    var instantSync by mutableStateOf(prefs.getBoolean("instant_sync", true))
+    var syncDeletions by mutableStateOf(prefs.getBoolean("sync_deletions", true))
+    var backupFolderUri by mutableStateOf(prefs.getString("backup_folder", null))
+    var autoBackup by mutableStateOf(prefs.getBoolean("auto_backup", false))
+    var backupFreq by mutableStateOf(prefs.getString("backup_freq", "Weekly") ?: "Weekly")
+    var lastBackupAt by mutableStateOf(prefs.getLong("last_backup_at", 0L))
+    // Cinopsys parity: primary metadata is TMDB-derived, Trakt is tracking.
+    var useTraktMetadata by mutableStateOf(prefs.getBoolean("use_trakt_metadata", false))
+    var showStremio by mutableStateOf(prefs.getBoolean("btn_stremio", false))
+    var showNuvio by mutableStateOf(prefs.getBoolean("btn_nuvio", false))
+    var showPlex by mutableStateOf(prefs.getBoolean("btn_plex", false))
+    var inAppTrailer by mutableStateOf(prefs.getBoolean("inapp_trailer", false))
+    var notifEpisodes by mutableStateOf(prefs.getBoolean("notif_episodes", false))
+    var notifMovies by mutableStateOf(prefs.getBoolean("notif_movies", false))
+    var notifOnHold by mutableStateOf(prefs.getBoolean("notif_onhold", false))
+    var notifWatchlist by mutableStateOf(prefs.getBoolean("notif_watchlist", false))
+    var notifAvailability by mutableStateOf(prefs.getBoolean("notif_availability", false))
+    var notifFollowed by mutableStateOf(prefs.getBoolean("notif_followed", false))
+    var notifNowPlaying by mutableStateOf(prefs.getBoolean("notif_nowplaying", false))
+    var notifyTime by mutableStateOf(prefs.getString("notify_time", "9:00 AM") ?: "9:00 AM")
+    var analytics by mutableStateOf(prefs.getBoolean("analytics", false))
+    var pendingWrites by mutableStateOf(0)
+    var lastWriteAt by mutableStateOf(prefs.getLong("last_write_at", 0L))
+    var importStatus by mutableStateOf<String?>(null)
+
+    private fun orderPref(key: String, default: List<String>): List<String> {
+        val saved = (prefs.getString(key, "") ?: "").split(",").filter { it.isNotBlank() }
+        val merged = saved.filter { it in default } + default.filter { it !in saved }
+        return merged
+    }
+    var contentOrder by mutableStateOf(orderPref("order_content", listOf("Movies", "Shows", "Lists")))
+    var contentHidden by mutableStateOf(
+        (prefs.getString("content_hidden", "") ?: "").split(",").filter { it.isNotBlank() }.toSet()
+    )
+    var actionOrder by mutableStateOf(orderPref("order_actions", listOf("Rate", "Lists", "Comments", "More")))
+    var progressTabOrder by mutableStateOf(
+        orderPref("order_progress_tabs", listOf("Watching", "Watchlist", "Watched", "Calendar", "Dropped"))
+    )
+    var profileSectionOrder by mutableStateOf(
+        orderPref("order_profile", listOf("Statistics", "Ratings", "Watch History", "Watched", "Watchlist", "Favourites"))
+    )
+    var ratingsOrder by mutableStateOf(
+        orderPref("order_ratings", listOf("Trakt", "IMDb", "Metacritic", "Rotten Tomatoes", "AniList", "TVmaze", "You"))
+    )
+    var detailSectionOrder by mutableStateOf(
+        orderPref(
+            "order_detail",
+            listOf("Community ratings", "Cast & Crew", "Seasons", "Release Dates", "More like this", "Videos", "Images", "In lists"),
+        )
+    )
+
+    fun moveOrder(which: String, index: Int, dir: Int) {
+        fun move(list: List<String>): List<String> {
+            val j = index + dir
+            if (index !in list.indices || j !in list.indices) return list
+            val copy = list.toMutableList()
+            val tmp = copy[index]; copy[index] = copy[j]; copy[j] = tmp
+            return copy
+        }
+        when (which) {
+            "content" -> { contentOrder = move(contentOrder); savePref("order_content", contentOrder.joinToString(",")) }
+            "actions" -> { actionOrder = move(actionOrder); savePref("order_actions", actionOrder.joinToString(",")) }
+            "progress" -> { progressTabOrder = move(progressTabOrder); savePref("order_progress_tabs", progressTabOrder.joinToString(",")) }
+            "profile" -> { profileSectionOrder = move(profileSectionOrder); savePref("order_profile", profileSectionOrder.joinToString(",")) }
+            "ratings" -> { ratingsOrder = move(ratingsOrder); savePref("order_ratings", ratingsOrder.joinToString(",")) }
+            "detail" -> { detailSectionOrder = move(detailSectionOrder); savePref("order_detail", detailSectionOrder.joinToString(",")) }
+        }
+    }
+
+    fun toggleContentType(name: String) {
+        contentHidden = if (name in contentHidden) contentHidden - name else contentHidden + name
+        // Never hide everything: keep at least one content type visible.
+        if (contentOrder.all { it in contentHidden }) contentHidden = contentHidden - name
+        savePref("content_hidden", contentHidden.joinToString(","))
+    }
+
+    /** Accent colour for the picked accent name (palette + per-service). */
+    fun accentColor(): androidx.compose.ui.graphics.Color = when (accentName) {
+        "Purple" -> androidx.compose.ui.graphics.Color(0xFFC4A8FA)
+        "Pink" -> androidx.compose.ui.graphics.Color(0xFFF7A8C4)
+        "Green" -> androidx.compose.ui.graphics.Color(0xFF7BD88F)
+        "Orange" -> androidx.compose.ui.graphics.Color(0xFFFFB84D)
+        "Red" -> androidx.compose.ui.graphics.Color(0xFFFF8A80)
+        "Teal" -> androidx.compose.ui.graphics.Color(0xFF7FE3D0)
+        "Trakt" -> androidx.compose.ui.graphics.Color(0xFFF48FB1)
+        "IMDb" -> androidx.compose.ui.graphics.Color(0xFFFFD54F)
+        "Moctale" -> androidx.compose.ui.graphics.Color(0xFFE8B33D)
+        "Wallpaper" -> wallpaperAccent()
+        else -> androidx.compose.ui.graphics.Color(0xFFA8C7FA) // Blue
+    }
+
+    private fun wallpaperAccent(): androidx.compose.ui.graphics.Color {
+        if (android.os.Build.VERSION.SDK_INT >= 27) {
+            runCatching {
+                val wm = android.app.WallpaperManager.getInstance(appContext)
+                val colors = wm.getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
+                val primary = colors?.primaryColor?.toArgb()
+                if (primary != null) return androidx.compose.ui.graphics.Color(primary)
+            }
+        }
+        return androidx.compose.ui.graphics.Color(0xFFA8C7FA)
+    }
 
     fun savePref(key: String, value: Any) {
         val e = prefs.edit()
         when (value) {
             is Boolean -> e.putBoolean(key, value)
             is String -> e.putString(key, value)
+            is Int -> e.putInt(key, value)
+            is Float -> e.putFloat(key, value)
+            is Long -> e.putLong(key, value)
         }
         e.apply()
     }
@@ -347,7 +473,8 @@ class Store(context: Context) {
      *  episodes marked in Cinopsys show up without a manual sync. */
     fun onResumeRefresh() {
         if (!loggedIn || !loaded || loading) return
-        if (System.currentTimeMillis() - lastSyncAt > 5 * 60_000L) refresh()
+        // Instant sync: refresh on every resume; otherwise 5-minute stale.
+        if (instantSync || System.currentTimeMillis() - lastSyncAt > 5 * 60_000L) refresh()
     }
 
     fun loadAll(force: Boolean = false, trackingOnly: Boolean = false) {
@@ -536,8 +663,10 @@ class Store(context: Context) {
                 // fetches ran before progress, so Watching sat generic).
                 runCatching { loadProgress() }
                 val calJob = async { runCatching { loadCalendar(force) } }
+                persistSnapshots()
                 if (!trackingOnly) runCatching { backfillPosters() }
                 calJob.await()
+                persistSnapshots()
                 if (coreNetworkUsed || force) {
                     lastSyncAt = System.currentTimeMillis()
                     prefs.edit().putLong("last_sync_at", lastSyncAt).apply()
@@ -707,8 +836,15 @@ class Store(context: Context) {
                 scope.async {
                     val kind = if (item.isShow) "shows" else "movies"
                     val res = getWithRetry("/$kind/${item.traktId}?extended=full,images")
-                    val obj = res.body as? JsonObject ?: return@async
-                    val fresh = parseMedia(item.type, obj)
+                    val obj = res.body as? JsonObject
+                    val fresh = if (obj != null) parseMedia(item.type, obj) else item.copy()
+                    // TMDB-derived poster fallback (Metahub by IMDb id)
+                    // when Trakt has no artwork for the title.
+                    if (fresh.poster.isNullOrBlank()) {
+                        fresh.poster = MetadataFetcher.metahubPoster(
+                            item.imdb ?: fresh.imdb,
+                        )
+                    }
                     if (!fresh.poster.isNullOrBlank()) {
                         allItems.filter { it.key == item.key }.forEach {
                             it.poster = fresh.poster
@@ -971,7 +1107,10 @@ class Store(context: Context) {
             val body = JsonObject().apply {
                 add("shows", JsonArray().apply { add(entry) })
             }
+            pendingWrites++
             val res = trakt.post(if (watched) "/sync/history" else "/sync/history/remove", body)
+            pendingWrites = (pendingWrites - 1).coerceAtLeast(0)
+            lastWriteAt = System.currentTimeMillis(); prefs.edit().putLong("last_write_at", lastWriteAt).apply()
             val ok = res.code in 200..299
             if (!ok) {
                 snapshot.forEach { (t, v) ->
@@ -1045,7 +1184,10 @@ class Store(context: Context) {
             val body = JsonObject().apply {
                 add(if (item.isShow) "shows" else "movies", JsonArray().apply { add(entry) })
             }
+            pendingWrites++
             val res = trakt.post("/sync/history", body)
+            pendingWrites = (pendingWrites - 1).coerceAtLeast(0)
+            lastWriteAt = System.currentTimeMillis(); prefs.edit().putLong("last_write_at", lastWriteAt).apply()
             val ok = res.code in 200..299
             if (ok) {
                 item.watched = true
@@ -1058,11 +1200,23 @@ class Store(context: Context) {
     }
 
     fun removeWatched(item: MediaItem, done: (Boolean) -> Unit = {}) {
+        if (!syncDeletions) {
+            // Sync deletions OFF: removal stays local, Trakt keeps history.
+            item.watched = false
+            watchedMovies.removeAll { it.key == item.key }
+            watchedShows.removeAll { it.key == item.key }
+            progressVersion++
+            done(true)
+            return
+        }
         scope.launch {
             val body = JsonObject().apply {
                 add(if (item.isShow) "shows" else "movies", JsonArray().apply { add(idsJson(item)) })
             }
+            pendingWrites++
             val res = trakt.post("/sync/history/remove", body)
+            pendingWrites = (pendingWrites - 1).coerceAtLeast(0)
+            lastWriteAt = System.currentTimeMillis(); prefs.edit().putLong("last_write_at", lastWriteAt).apply()
             val ok = res.code in 200..299
             if (ok) {
                 item.watched = false
@@ -1079,7 +1233,10 @@ class Store(context: Context) {
             val body = JsonObject().apply {
                 add(if (item.isShow) "shows" else "movies", JsonArray().apply { add(idsJson(item)) })
             }
+            pendingWrites++
             val res = trakt.post(if (add) "/sync/watchlist" else "/sync/watchlist/remove", body)
+            pendingWrites = (pendingWrites - 1).coerceAtLeast(0)
+            lastWriteAt = System.currentTimeMillis(); prefs.edit().putLong("last_write_at", lastWriteAt).apply()
             val ok = res.code in 200..299
             if (ok) {
                 cacheInvalidate("paged:/sync/watchlist")
@@ -1094,7 +1251,10 @@ class Store(context: Context) {
             val body = JsonObject().apply {
                 add(if (item.isShow) "shows" else "movies", JsonArray().apply { add(idsJson(item)) })
             }
+            pendingWrites++
             val res = trakt.post(if (add) "/sync/favorites" else "/sync/favorites/remove", body)
+            pendingWrites = (pendingWrites - 1).coerceAtLeast(0)
+            lastWriteAt = System.currentTimeMillis(); prefs.edit().putLong("last_write_at", lastWriteAt).apply()
             val ok = res.code in 200..299
             if (ok) {
                 item.favorite = add
@@ -1111,7 +1271,10 @@ class Store(context: Context) {
             val body = JsonObject().apply {
                 add(if (item.isShow) "shows" else "movies", JsonArray().apply { add(entry) })
             }
+            pendingWrites++
             val res = trakt.post("/sync/ratings", body)
+            pendingWrites = (pendingWrites - 1).coerceAtLeast(0)
+            lastWriteAt = System.currentTimeMillis(); prefs.edit().putLong("last_write_at", lastWriteAt).apply()
             val ok = res.code in 200..299
             if (ok) { ratings[item.key] = rating; item.userRating = rating; ratingsVersion++ }
             done(ok)
@@ -1127,7 +1290,10 @@ class Store(context: Context) {
             val body = JsonObject().apply {
                 add(if (item.isShow) "shows" else "movies", JsonArray().apply { add(idsJson(item)) })
             }
+            pendingWrites++
             val res = trakt.post("/users/hidden/dropped", body)
+            pendingWrites = (pendingWrites - 1).coerceAtLeast(0)
+            lastWriteAt = System.currentTimeMillis(); prefs.edit().putLong("last_write_at", lastWriteAt).apply()
             val ok = res.code in 200..299
             if (ok) {
                 cacheInvalidate("paged:/users/hidden/dropped")
@@ -1140,6 +1306,191 @@ class Store(context: Context) {
             done(ok)
         }
     }
+
+    /** Full local backup (library + ratings + dropped + favourites). */
+    fun backupJson(): String {
+        fun items(list: List<MediaItem>) = list.map {
+            mapOf("type" to it.type, "trakt" to it.traktId, "imdb" to it.imdb,
+                "title" to it.title, "year" to it.year,
+                "rating" to ratingOf(it), "plays" to it.plays,
+                "last_watched_at" to it.lastWatchedAt)
+        }
+        return Gson().newBuilder().setPrettyPrinting().create().toJson(
+            mapOf(
+                "app" to "TrackIt", "version" to 2,
+                "exported_at" to java.time.OffsetDateTime.now().toString(),
+                "watched_movies" to items(watchedMovies),
+                "watched_shows" to items(watchedShows),
+                "watchlist_movies" to items(watchlistMovies),
+                "watchlist_shows" to items(watchlistShows),
+                "favorite_movies" to items(favoriteMovies),
+                "favorite_shows" to items(favoriteShows),
+                "dropped_movies" to items(droppedMovies),
+                "dropped_shows" to items(droppedShows),
+                "history_count" to history.size,
+                "episodes" to lastEpisodes,
+            )
+        )
+    }
+
+    /**
+     * Apply imported entries to Trakt: entries with a Trakt/IMDb id post
+     * directly; title-only entries are matched via Trakt search (exact
+     * title + year). Bounded + sequential with live status so a big file
+     * cannot hammer the API. Returns via [importStatus].
+     */
+    fun importEntries(entries: List<ImportEntry>, sourceLabel: String) {
+        if (!loggedIn) { importStatus = "Sign in with Trakt first"; return }
+        if (entries.isEmpty()) { importStatus = "No titles found in that file"; return }
+        val capped = entries.take(500)
+        importStatus = "Importing ${capped.size} titles from $sourceLabel…"
+        scope.launch {
+            var matched = 0; var skipped = 0
+            val watchedBody = JsonObject()
+            val watchlistBody = JsonObject()
+            val ratingsBody = JsonObject()
+            fun bucket(body: JsonObject, type: String): JsonArray {
+                val key = if (type == "show") "shows" else "movies"
+                if (!body.has(key)) body.add(key, JsonArray())
+                return body.getAsJsonArray(key)
+            }
+            for ((index, e) in capped.withIndex()) {
+                if (index % 25 == 0) {
+                    importStatus = "Importing $sourceLabel… ${index + 1}/${capped.size}"
+                }
+                var traktId = e.traktId
+                if (traktId <= 0 && !e.imdb.isNullOrBlank()) {
+                    val res = getWithRetry("/search/imdb/${e.imdb}?type=${e.type}")
+                    val first = (res.body as? JsonArray)?.firstOrNull() as? JsonObject
+                    traktId = first?.o(e.type)?.o("ids")?.l("trakt") ?: 0
+                }
+                if (traktId <= 0) {
+                    val q = java.net.URLEncoder.encode(e.title, "UTF-8")
+                    val res = getWithRetry("/search/${e.type}?query=$q&limit=10")
+                    val arr = (res.body as? JsonArray)?.toList() ?: emptyList()
+                    val hit = arr.mapNotNull { it as? JsonObject }.firstOrNull { o ->
+                        val m = o.o(e.type) ?: return@firstOrNull false
+                        RatingsFetcher.normTitle(m.s("title") ?: "") ==
+                            RatingsFetcher.normTitle(e.title) &&
+                            (e.year == null || m.i("year") == e.year)
+                    }
+                    traktId = hit?.o(e.type)?.o("ids")?.l("trakt") ?: 0
+                }
+                if (traktId <= 0) { skipped++; continue }
+                matched++
+                val entry = JsonObject().apply {
+                    add("ids", JsonObject().apply { addProperty("trakt", traktId) })
+                    e.watchedAt?.takeIf { it.length >= 10 }?.let {
+                        addProperty("watched_at", if (it.length == 10) it + "T12:00:00.000Z" else it)
+                    }
+                }
+                when {
+                    e.watchlist -> bucket(watchlistBody, e.type).add(entry)
+                    e.watched -> bucket(watchedBody, e.type).add(entry)
+                }
+                if (e.rating in 1..10) {
+                    bucket(ratingsBody, e.type).add(JsonObject().apply {
+                        add("ids", JsonObject().apply { addProperty("trakt", traktId) })
+                        addProperty("rating", e.rating)
+                    })
+                }
+                if (index % 10 == 9) delay(300) // be gentle with Trakt
+            }
+            pendingWrites++
+            var ok = true
+            if (watchedBody.size() > 0) {
+                ok = trakt.post("/sync/history", watchedBody).code in 200..299 && ok
+            }
+            if (watchlistBody.size() > 0) {
+                ok = trakt.post("/sync/watchlist", watchlistBody).code in 200..299 && ok
+            }
+            if (ratingsBody.size() > 0) {
+                ok = trakt.post("/sync/ratings", ratingsBody).code in 200..299 && ok
+            }
+            pendingWrites = (pendingWrites - 1).coerceAtLeast(0)
+            importStatus = if (ok) {
+                "Imported $matched titles from $sourceLabel" +
+                    if (skipped > 0) " ($skipped unmatched)" else ""
+            } else "Import partly failed — $matched matched, check Trakt"
+            if (ok && matched > 0) refresh()
+        }
+    }
+
+    /** Snapshot for notification worker + home-screen widget. */
+    fun persistSnapshots() {
+        runCatching {
+            val upcoming = (calendarShows + calendarMovies)
+                .filter { it.date >= java.time.LocalDate.now().toString() }
+                .sortedBy { it.date }.take(60)
+            val arr = JsonArray()
+            upcoming.forEach { e ->
+                arr.add(JsonObject().apply {
+                    addProperty("date", e.date); addProperty("type", e.type)
+                    addProperty("title", e.item.title)
+                    e.season?.let { addProperty("season", it) }
+                    e.episode?.let { addProperty("episode", it) }
+                    e.episodeTitle?.let { addProperty("episode_title", it) }
+                })
+            }
+            val inProgress = inProgressShows()
+            val watchlistStale = (watchlistMovies + watchlistShows)
+                .filter { it.plays == 0 }.take(20).map { it.title }
+            prefs.edit()
+                .putString("notif_calendar", arr.toString())
+                .putString("notif_inprogress", inProgress.joinToString("|") {
+                    "${it.title}::${it.lastWatchedAt ?: ""}::S${it.nextSeason ?: 0}E${it.nextEpisode ?: 0}"
+                })
+                .putString("notif_watchlist", watchlistStale.joinToString("|"))
+                .putString(
+                    "widget_upnext",
+                    inProgress.firstOrNull()?.let {
+                        "${it.title} — S${it.nextSeason ?: "?"}E${it.nextEpisode ?: "?"}"
+                    } ?: "Nothing in progress",
+                )
+                .putInt("widget_inprogress_count", inProgress.size)
+                .putString("backup_snapshot", backupJson())
+                .apply()
+            TrackItWidget.updateAll(appContext)
+        }
+    }
+
+    fun clearImageCache(done: (String) -> Unit) {
+        scope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val loader = coil.Coil.imageLoader(appContext)
+                    loader.memoryCache?.clear()
+                    loader.diskCache?.clear()
+                    "Image cache cleared"
+                }.getOrDefault("Could not clear image cache")
+            }
+            done(msg)
+        }
+    }
+
+    fun clearRatingsCache() {
+        appContext.getSharedPreferences("trackit_ratings", Context.MODE_PRIVATE)
+            .edit().clear().apply()
+        appContext.getSharedPreferences("trackit_metadata", Context.MODE_PRIVATE)
+            .edit().clear().apply()
+        appContext.getSharedPreferences("trackit_moctale", Context.MODE_PRIVATE)
+            .edit().clear().apply()
+    }
+
+    fun storageUsage(): String {
+        fun dirSize(f: java.io.File): Long =
+            if (!f.exists()) 0 else if (f.isFile) f.length()
+            else f.listFiles()?.sumOf { dirSize(it) } ?: 0
+        val cache = dirSize(appContext.cacheDir)
+        val db = dirSize(appContext.getDatabasePath("trackit.db"))
+        fun fmt(bytes: Long) = when {
+            bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / 1048576.0)
+            bytes >= 1024 -> "${bytes / 1024} KB"
+            else -> "$bytes B"
+        }
+        return "Cache ${fmt(cache)} · Library database ${fmt(db)}"
+    }
+
 
     fun exportJson(): String {
         fun items(list: List<MediaItem>) = list.map {

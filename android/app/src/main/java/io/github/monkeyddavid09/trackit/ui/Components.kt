@@ -34,6 +34,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,26 +61,93 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
+/**
+ * Theme palette as snapshot state (alpha9): Theme Light/Dark/AMOLED/System,
+ * accent colour, seasonal themes, Liquid Glass and background gradients in
+ * Settings ACTUALLY apply — every screen reads these values, so changing
+ * them recomposes the whole app. (Alpha8 accent was stored-only.)
+ */
 object C {
-    val Bg = Color(0xFF000000)
-    val NavyTop = Color(0xFF0B1B33)
-    val NavyMid = Color(0xFF081426)
-    val Card = Color(0xFF17181A)
-    val Card2 = Color(0xFF1E1F22)
-    val Pill = Color(0xFF24365A)
-    val PillLight = Color(0xFF2C4066)
-    val Segment = Color(0xFF2C2C2E)
-    val Text = Color(0xFFFFFFFF)
-    val Muted = Color(0xFF9AA3B2)
-    val Muted2 = Color(0xFF6E7684)
-    val Accent = Color(0xFFA8C7FA)
+    var Bg by androidx.compose.runtime.mutableStateOf(Color(0xFF000000))
+    var NavyTop by androidx.compose.runtime.mutableStateOf(Color(0xFF0B1B33))
+    var NavyMid by androidx.compose.runtime.mutableStateOf(Color(0xFF081426))
+    var HeaderBg by androidx.compose.runtime.mutableStateOf(Color(0xFF0A1428))
+    var Card by androidx.compose.runtime.mutableStateOf(Color(0xFF17181A))
+    var Card2 by androidx.compose.runtime.mutableStateOf(Color(0xFF1E1F22))
+    var Pill by androidx.compose.runtime.mutableStateOf(Color(0xFF24365A))
+    var PillLight by androidx.compose.runtime.mutableStateOf(Color(0xFF2C4066))
+    var Segment by androidx.compose.runtime.mutableStateOf(Color(0xFF2C2C2E))
+    var Text by androidx.compose.runtime.mutableStateOf(Color(0xFFFFFFFF))
+    var Muted by androidx.compose.runtime.mutableStateOf(Color(0xFF9AA3B2))
+    var Muted2 by androidx.compose.runtime.mutableStateOf(Color(0xFF6E7684))
+    var Accent by androidx.compose.runtime.mutableStateOf(Color(0xFFA8C7FA))
+    var Line by androidx.compose.runtime.mutableStateOf(Color(0xFF2A2C30))
     val Pink = Color(0xFFE93D82)
     val Green = Color(0xFF22C55E)
     val BlueBadge = Color(0xFF3D5AFE)
     val Orange = Color(0xFFF97316)
     val Red = Color(0xFFE5484D)
     val Teal = Color(0xFF15919B)
-    val Line = Color(0xFF2A2C30)
+    var isLight by androidx.compose.runtime.mutableStateOf(false)
+    var glass by androidx.compose.runtime.mutableStateOf(false)
+    var gradients by androidx.compose.runtime.mutableStateOf(true)
+    var haptics by androidx.compose.runtime.mutableStateOf(true)
+    var badgeRating by androidx.compose.runtime.mutableStateOf(true)
+    var badgeCheck by androidx.compose.runtime.mutableStateOf(true)
+    var badgeBookmark by androidx.compose.runtime.mutableStateOf(true)
+    var badgeHeart by androidx.compose.runtime.mutableStateOf(true)
+
+    /** Card colour honouring Liquid Glass (translucent + lighter). */
+    val cardGlass: Color get() = if (glass) Card.copy(alpha = 0.72f) else Card
+
+    fun apply(
+        theme: String, systemDark: Boolean, accent: Color,
+        seasonal: String, glassOn: Boolean, gradientsOn: Boolean,
+    ) {
+        val light = theme == "Light" || (theme == "System" && !systemDark)
+        val amoled = theme == "AMOLED"
+        isLight = light
+        glass = glassOn
+        gradients = gradientsOn
+        // Seasonal accent wins over the picked accent while active.
+        val month = java.time.LocalDate.now().monthValue
+        val seasonalAccent = when (seasonal) {
+            "Diwali" -> Color(0xFFFFB84D)
+            "Christmas" -> Color(0xFF7BD88F)
+            "Halloween" -> Color(0xFFFF9E57)
+            "Spring" -> Color(0xFFF7A8C4)
+            "Auto" -> when (month) {
+                10, 11 -> Color(0xFFFFB84D)   // Diwali season
+                12 -> Color(0xFF7BD88F)       // Christmas
+                3, 4 -> Color(0xFFF7A8C4)     // Spring
+                else -> null
+            }
+            else -> null
+        }
+        Accent = seasonalAccent ?: accent
+        if (light) {
+            Bg = Color(0xFFF4F6FA); NavyTop = Color(0xFFDCE8FA); NavyMid = Color(0xFFEAF1FC)
+            HeaderBg = Color(0xFFE3ECFA)
+            Card = Color(0xFFFFFFFF); Card2 = Color(0xFFE8ECF3)
+            Pill = Color(0xFFD7E4F8); PillLight = Color(0xFFC9DBF6)
+            Segment = Color(0xFFD8DCE6); Text = Color(0xFF10131A)
+            Muted = Color(0xFF5A6474); Muted2 = Color(0xFF8A93A3); Line = Color(0xFFD3D9E4)
+        } else if (amoled) {
+            Bg = Color(0xFF000000); NavyTop = Color(0xFF000000); NavyMid = Color(0xFF000000)
+            HeaderBg = Color(0xFF000000)
+            Card = Color(0xFF0A0A0B); Card2 = Color(0xFF111214)
+            Pill = Color(0xFF1B2A47); PillLight = Color(0xFF22355A)
+            Segment = Color(0xFF1E1E20); Text = Color(0xFFFFFFFF)
+            Muted = Color(0xFF9AA3B2); Muted2 = Color(0xFF6E7684); Line = Color(0xFF1C1E21)
+        } else {
+            Bg = Color(0xFF000000); NavyTop = Color(0xFF0B1B33); NavyMid = Color(0xFF081426)
+            HeaderBg = Color(0xFF0A1428)
+            Card = Color(0xFF17181A); Card2 = Color(0xFF1E1F22)
+            Pill = Color(0xFF24365A); PillLight = Color(0xFF2C4066)
+            Segment = Color(0xFF2C2C2E); Text = Color(0xFFFFFFFF)
+            Muted = Color(0xFF9AA3B2); Muted2 = Color(0xFF6E7684); Line = Color(0xFF2A2C30)
+        }
+    }
 }
 
 @Composable
@@ -200,11 +269,11 @@ fun PosterWithBadges(
             Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp),
             horizontalArrangement = Arrangement.spacedBy((-6).dp),
         ) {
-            if (userRating > 0) RatingBadge(userRating, size = badgeSize)
-            if (showCheck) CheckBadge(size = badgeSize)
-            if (showHeart) HeartBadge(size = badgeSize)
+            if (userRating > 0 && C.badgeRating) RatingBadge(userRating, size = badgeSize)
+            if (showCheck && C.badgeCheck) CheckBadge(size = badgeSize)
+            if (showHeart && C.badgeHeart) HeartBadge(size = badgeSize)
             if (showPlay) PlayBadge()
-            if (showBookmark) BookmarkBadge(size = badgeSize)
+            if (showBookmark && C.badgeBookmark) BookmarkBadge(size = badgeSize)
         }
     }
 }
@@ -212,6 +281,10 @@ fun PosterWithBadges(
 /** Starfield sparkle header background (library screens). */
 @Composable
 fun Starfield(modifier: Modifier = Modifier) {
+    if (!C.gradients) {
+        Box(modifier.background(C.Bg))
+        return
+    }
     val stars = remember {
         val rnd = Random(42)
         List(150) { Triple(rnd.nextFloat(), rnd.nextFloat(), rnd.nextFloat()) }
@@ -220,11 +293,10 @@ fun Starfield(modifier: Modifier = Modifier) {
         modifier.background(
             // Long navy-to-black fade over the full screen: no abrupt band edge.
             Brush.verticalGradient(
-                0f to Color(0xFF0D2142),
-                0.28f to Color(0xFF0A1830),
-                0.45f to Color(0xFF040A17),
-                0.65f to Color(0xFF010204),
-                1f to Color.Black,
+                0f to C.NavyTop,
+                0.28f to C.NavyMid,
+                0.55f to C.Bg,
+                1f to C.Bg,
             )
         )
     ) {
@@ -294,7 +366,7 @@ fun SectionTitle(
         modifier.then(if (onToggle != null) Modifier.clickable { onToggle() } else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Text(title, color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
         Spacer(Modifier.width(2.dp))
         SectionChevron(expanded)
     }
@@ -323,7 +395,7 @@ fun SectionHeader(
 @Composable
 fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFF1C1C1E)).padding(4.dp),
+        modifier.clip(RoundedCornerShape(999.dp)).background(C.Card).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         options.forEachIndexed { i, label ->
@@ -337,7 +409,7 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
             ) {
                 Text(
                     label, fontSize = 14.sp,
-                    color = if (i == selected) Color.White else C.Muted,
+                    color = if (i == selected) C.Text else C.Muted,
                     fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
@@ -367,7 +439,7 @@ fun SubTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
             ) {
                 Text(
                     label, fontSize = 15.sp, maxLines = 1, softWrap = false,
-                    color = if (i == selected) Color.White else C.Muted,
+                    color = if (i == selected) C.Text else C.Muted,
                     fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal,
                 )
                 Spacer(Modifier.height(7.dp))
@@ -387,7 +459,7 @@ fun SubTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
 @Composable
 fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
     val anim by animateFloatAsState(fraction.coerceIn(0f, 1f), tween(600), label = "prog")
-    Box(modifier.height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF2A2C30))) {
+    Box(modifier.height(5.dp).clip(RoundedCornerShape(3.dp)).background(C.Line)) {
         Box(
             Modifier.fillMaxWidth(anim).height(5.dp)
                 .clip(RoundedCornerShape(3.dp)).background(C.Accent)
@@ -428,8 +500,8 @@ fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modi
                                 .height((4 + 88 * v / max).dp)
                             .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
                             .background(
-                                if (highlightMax && i == maxIdx) Color(0xFFD6E4F7)
-                                else Color(0xFF3A3D42)
+                                if (highlightMax && i == maxIdx) C.Accent
+                                else C.Segment
                             )
                         )
                     }
@@ -465,7 +537,7 @@ fun DonutChart(showFraction: Float, modifier: Modifier = Modifier) {
             )
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("${(anim * 100).toInt()}%", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("${(anim * 100).toInt()}%", color = C.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             Text("Shows", color = C.Muted, fontSize = 13.sp)
         }
     }

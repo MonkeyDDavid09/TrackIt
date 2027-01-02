@@ -94,11 +94,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = C.Accent, background = Color.Black,
-                    surface = C.Card, onBackground = Color.White, onSurface = Color.White,
+                    primary = C.Accent, background = C.Bg,
+                    surface = C.Card, onBackground = C.Text, onSurface = C.Text,
                 )
             ) {
-                Surface(Modifier.fillMaxSize(), color = Color.Black) {
+                Surface(Modifier.fillMaxSize(), color = C.Bg) {
                     TrackItApp()
                 }
             }
@@ -110,6 +110,33 @@ class MainActivity : ComponentActivity() {
 fun TrackItApp() {
     val context = LocalContext.current
     val store = remember { Store(context) }
+    // Appearance settings actually apply (alpha9): theme/accent/seasonal/
+    // glass/gradients/badges/haptics recompose the whole app via C state.
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    C.apply(
+        theme = store.themeName, systemDark = systemDark,
+        accent = store.accentColor(), seasonal = store.seasonalTheme,
+        glassOn = store.liquidGlass, gradientsOn = store.bgGradients,
+    )
+    C.haptics = store.haptics
+    C.badgeRating = store.badgeRating
+    C.badgeCheck = store.badgeCheck
+    C.badgeBookmark = store.badgeBookmark
+    C.badgeHeart = store.badgeHeart
+    LaunchedEffect(
+        store.notifEpisodes, store.notifMovies, store.notifOnHold,
+        store.notifWatchlist, store.notifAvailability,
+        store.autoBackup, store.backupFreq,
+    ) {
+        io.github.monkeyddavid09.trackit.data.WorkScheduler.scheduleNotifications(
+            context,
+            store.notifEpisodes || store.notifMovies || store.notifOnHold ||
+                store.notifWatchlist || store.notifAvailability,
+        )
+        io.github.monkeyddavid09.trackit.data.WorkScheduler.scheduleAutoBackup(
+            context, store.autoBackup, store.backupFreq,
+        )
+    }
     var browsing by remember { mutableStateOf(false) }
     var screen by remember {
         mutableStateOf<Screen>(
@@ -173,7 +200,7 @@ fun TrackItApp() {
     BackHandler(enabled = backStack.isNotEmpty() || !showNav) { back() }
 
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black),
+        Modifier.fillMaxSize().background(C.Bg),
         contentAlignment = Alignment.TopCenter,
     ) {
         // Tablet: centred max-width column so cards/history/histogram keep
@@ -247,7 +274,7 @@ fun TrackItApp() {
 
             if (store.loading && !store.loaded) {
                 Box(
-                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+                    Modifier.fillMaxSize().background(C.Bg.copy(alpha = 0.55f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     ColumnLoading(store.syncStatus)
@@ -276,7 +303,7 @@ private fun ColumnLoading(status: String? = null) {
     ) {
         androidx.compose.material3.CircularProgressIndicator(color = C.Accent)
         Spacer(Modifier.height(16.dp))
-        Text(status ?: "Loading your library...", color = Color.White, fontSize = 14.sp)
+        Text(status ?: "Loading your library...", color = C.Text, fontSize = 14.sp)
         Spacer(Modifier.height(6.dp))
         Text("First sync fetches your full Trakt library", color = C.Muted, fontSize = 12.sp)
     }
@@ -293,7 +320,7 @@ fun BottomPill(
         modifier.fillMaxWidth().height(68.dp)
             .shadow(24.dp, RoundedCornerShape(999.dp))
             .clip(RoundedCornerShape(999.dp))
-            .background(Color(0xE6141518))
+            .background(C.cardGlass.copy(alpha = if (C.glass) 0.62f else 0.94f))
             .padding(horizontal = 8.dp, vertical = 8.dp)
     ) {
         // sliding selected pill
@@ -310,19 +337,27 @@ fun BottomPill(
             Box(
                 Modifier.offset(x = offsetX).width(slot).height(52.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xFF33363B))
+                    .background(C.Segment)
             )
             Row(Modifier.fillMaxSize()) {
                 tabs.forEachIndexed { i, tabScreen ->
+                    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
                     Box(
                         Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(999.dp))
-                            .clickable { onTab(tabScreen) },
+                            .clickable {
+                                if (C.haptics) {
+                                    haptic.performHapticFeedback(
+                                        androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress
+                                    )
+                                }
+                                onTab(tabScreen)
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         when (i) {
-                            0 -> Icon(Icons.Outlined.Home, "Home", tint = Color.White, modifier = Modifier.size(27.dp))
-                            1 -> Icon(Icons.Outlined.AccessTime, "Library", tint = Color.White, modifier = Modifier.size(28.dp))
-                            2 -> Icon(Icons.Outlined.Search, "Search", tint = Color.White, modifier = Modifier.size(27.dp))
+                            0 -> Icon(Icons.Outlined.Home, "Home", tint = C.Text, modifier = Modifier.size(27.dp))
+                            1 -> Icon(Icons.Outlined.AccessTime, "Library", tint = C.Text, modifier = Modifier.size(28.dp))
+                            2 -> Icon(Icons.Outlined.Search, "Search", tint = C.Text, modifier = Modifier.size(27.dp))
                             else -> {
                                 val avatar = store.profile?.avatar
                                 if (store.loggedIn && avatar != null) {
@@ -330,26 +365,26 @@ fun BottomPill(
                                 } else if (store.loggedIn) {
                                     Box(
                                         Modifier.size(34.dp).clip(CircleShape)
-                                            .background(Color(0xFF3A3D42)),
+                                            .background(C.Segment),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
                                             store.profile?.name?.firstOrNull()?.uppercase()
                                                 ?: store.profile?.username?.firstOrNull()?.uppercase()
                                                 ?: "?",
-                                            color = Color.White, fontSize = 13.sp,
+                                            color = C.Text, fontSize = 13.sp,
                                         )
                                     }
                                 } else {
                                     // Logged out: plain person avatar, never a play button.
                                     Box(
                                         Modifier.size(34.dp).clip(CircleShape)
-                                            .background(Color(0xFF3A3D42)),
+                                            .background(C.Segment),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
                                             Icons.Outlined.Person, "Profile",
-                                            tint = Color.White, modifier = Modifier.size(22.dp),
+                                            tint = C.Text, modifier = Modifier.size(22.dp),
                                         )
                                     }
                                 }

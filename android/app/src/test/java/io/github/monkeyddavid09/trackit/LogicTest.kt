@@ -4,7 +4,10 @@ import io.github.monkeyddavid09.trackit.data.MediaItem
 import io.github.monkeyddavid09.trackit.data.deriveNextEpisode
 import io.github.monkeyddavid09.trackit.data.moctalePageMatches
 import io.github.monkeyddavid09.trackit.data.moctaleSlug
+import io.github.monkeyddavid09.trackit.data.ImportExport
+import io.github.monkeyddavid09.trackit.data.RatingsFetcher
 import io.github.monkeyddavid09.trackit.data.parseMoctaleMeter
+import io.github.monkeyddavid09.trackit.ui.sortKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -99,5 +102,86 @@ class LogicTest {
                 "<title>Some Other Film (2015)</title>", item,
             )
         )
+    }
+
+    @Test
+    fun ratingsSlugGuardRejectsPendulum() {
+        // Alpha9: Streamx returned metacritic //movie/pendulum/ 33 for
+        // five unrelated Indian titles. Per-source slug guard kills it.
+        val aakasamlo = MediaItem(
+            type = "movie", traktId = 1081315,
+            title = "Aakasamlo Oka Tara", year = 2026,
+        )
+        assertFalse(
+            RatingsFetcher.slugMatches(
+                aakasamlo, "https://www.metacritic.com//movie/pendulum/",
+            )
+        )
+        assertTrue(
+            RatingsFetcher.slugMatches(
+                aakasamlo, "https://www.rottentomatoes.com/m/aakasamlo_oka_tara",
+            )
+        )
+        val drishyam = MediaItem(type = "movie", traktId = 1, title = "Drishyam", year = 2015)
+        assertFalse(
+            RatingsFetcher.slugMatches(
+                drishyam, "https://www.metacritic.com//movie/pendulum/",
+            )
+        )
+        assertTrue(
+            RatingsFetcher.slugMatches(
+                drishyam, "https://www.rottentomatoes.com/m/drishyam_2015",
+            )
+        )
+        val chaser = MediaItem(type = "movie", traktId = 2, title = "The Chaser", year = 2008)
+        assertTrue(
+            RatingsFetcher.slugMatches(
+                chaser, "https://www.metacritic.com/movie/the-chaser/",
+            )
+        )
+    }
+
+    @Test
+    fun importLetterboxdCsv() {
+        val csv = "Date,Name,Year,Letterboxd URI,Rating,Watched Date\n" +
+            "2026-12-27,Aakasamlo Oka Tara,2026,https://boxd.it/x,4.0,2026-12-27\n" +
+            "2026-01-01,\"Film, With Comma\",2020,https://boxd.it/y,3.5,2026-01-01\n"
+        val (label, entries) = ImportExport.parseImport(csv, "ratings.csv")
+        assertEquals("Letterboxd CSV", label)
+        assertEquals(2, entries.size)
+        assertEquals("Aakasamlo Oka Tara", entries[0].title)
+        assertEquals(8, entries[0].rating) // 4 stars -> 8/10
+        assertEquals("Film, With Comma", entries[1].title)
+        assertEquals(7, entries[1].rating)
+    }
+
+    @Test
+    fun importImdbCsv() {
+        val csv = "Const,Your Rating,Date Rated,Title,Year,Title Type\n" +
+            "tt4430212,9,2026-01-01,Drishyam,2015,movie\n" +
+            "tt3148266,8,2026-01-02,12 Monkeys,2015,tvSeries\n"
+        val (label, entries) = ImportExport.parseImport(csv, "ratings.csv")
+        assertEquals("IMDb CSV", label)
+        assertEquals("tt4430212", entries[0].imdb)
+        assertEquals("show", entries[1].type)
+    }
+
+    @Test
+    fun importTrackItJson() {
+        val json = """{"app":"TrackIt","version":2,
+            "watched_movies":[{"type":"movie","trakt":10,"title":"The Chaser","year":2008,"rating":9}],
+            "watchlist_shows":[{"type":"show","trakt":11,"title":"Severance","year":2022,"rating":0}]}"""
+        val (label, entries) = ImportExport.parseImport(json, "trackit-backup.json")
+        assertEquals("TrackIt backup JSON", label)
+        assertEquals(2, entries.size)
+        assertTrue(entries[0].watched)
+        assertTrue(entries[1].watchlist)
+    }
+
+    @Test
+    fun sortKeyIgnoresArticles() {
+        assertEquals("chaser", sortKey("The Chaser", true))
+        assertEquals("the chaser", sortKey("The Chaser", false))
+        assertEquals("drishyam", sortKey("Drishyam", true))
     }
 }

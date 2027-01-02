@@ -600,4 +600,104 @@ class ScreenshotTest {
         }
         shot("24-tablet-stats")
     }
+
+    @Test
+    fun capture_settingsRoot() { settingsShot(null, "27-settings") }
+
+    @Test
+    fun capture_settingsSync() { settingsShot("sync", "28-settings-sync") }
+
+    @Test
+    fun capture_settingsAppearance() { settingsShot("appearance", "29-settings-appearance") }
+
+    @Test
+    fun capture_settingsCustom() { settingsShot("custom", "30-settings-custom") }
+
+    @Test
+    fun capture_settingsImport() { settingsShot("import", "31-settings-import") }
+
+    @Test
+    fun capture_settingsNotifications() { settingsShot("notifications", "32-settings-notifications") }
+
+    private fun settingsShot(page: String?, name: String) {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    SettingsScreen(store, onBack = {}, onLogin = {}, initialPage = page)
+                }
+            }
+        }
+        shot(name)
+    }
+
+    @Test
+    fun capture_indianDetailMeter() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    // Aakasamlo: IMDb not yet in Cinemeta, bogus M33 gone,
+                    // Moctale meter section (not pill) below ratings.
+                    DetailScreen(
+                        store,
+                        movie("Aakasamlo Oka Tara", 40).apply {
+                            userRating = 8
+                        },
+                        onBack = {}, onOpen = {},
+                        seededRatings = ExternalRatings(),
+                        seededMoctale = MoctaleMeter(
+                            62, 30, 6, 2, 1240, 2000,
+                            "https://www.moctale.in/content/aakasamlo-oka-tara-2026",
+                        ),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onRoot().performTouchInput {
+            swipeUp(startY = height * 0.85f, endY = height * 0.58f, durationMillis = 300)
+        }
+        shot("33-indian-detail-meter")
+    }
+
+    @Test
+    fun capture_lightThemeProfile() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            C.apply("Light", systemDark = false,
+                accent = androidx.compose.ui.graphics.Color(0xFF3D5AFE),
+                seasonal = "Off", glassOn = false, gradientsOn = true)
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    ProfileScreen(store, onOpen = {}, onSettings = {}, onStats = {})
+                }
+            }
+        }
+        shot("34-light-profile")
+        C.apply("Dark", systemDark = true,
+            accent = androidx.compose.ui.graphics.Color(0xFFA8C7FA),
+            seasonal = "Off", glassOn = false, gradientsOn = true)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi") // Pad 5 portrait
+    fun capture_tabletSettings() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg),
+                    contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                        SettingsScreen(store, onBack = {}, onLogin = {}, initialPage = "appearance")
+                    }
+                }
+            }
+        }
+        shot("35-tablet-settings")
+    }
 }

@@ -52,6 +52,10 @@ data class ExternalRatings(
     val anilistUrl: String? = null,
     val tvmaze: Double? = null,
     val tvmazeUrl: String? = null,
+    // AniList title variants for the anime-title-language setting.
+    val animeRomaji: String? = null,
+    val animeEnglish: String? = null,
+    val animeNative: String? = null,
 ) {
     val isEmpty get() = imdb == null && metacritic == null && rtScore == null &&
         rtAverage == null && anilist == null && tvmaze == null
@@ -92,6 +96,19 @@ object RatingsFetcher {
         return false
     }
 
+    /** Per-source URL-slug guard (alpha9): Streamx returns a default
+     *  wrong Metacritic page ("//movie/pendulum/", 33) for Indian titles
+     *  with no Wikidata slug — verified identical for 5 unrelated films.
+     *  RT/Metacritic only show when their OWN url slug contains the
+     *  title slug; Streamx's title field alone proves nothing. */
+    fun slugMatches(item: MediaItem, url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val slug = normTitle(item.title).replace(" ", "-")
+        if (slug.length < 3) return false
+        val urlNorm = url.lowercase().replace("_", "-")
+        return urlNorm.contains(slug) || urlNorm.contains(slug.replace("-the-", "-"))
+    }
+
     private fun isAnime(item: MediaItem): Boolean =
         "anime" in item.genres ||
             (item.country?.lowercase() in setOf("jp", "kr", "cn") &&
@@ -101,7 +118,7 @@ object RatingsFetcher {
         withContext(Dispatchers.IO) {
             runCatching {
                 val builder = Request.Builder().url(url)
-                    .header("User-Agent", "TrackIt/2.0.0-alpha8 (Android)")
+                    .header("User-Agent", "TrackIt/2.0.0-alpha9 (Android)")
                     .header("Accept", "application/json")
                 if (postBody != null) {
                     builder.post(postBody.toRequestBody("application/json".toMediaType()))
@@ -125,8 +142,8 @@ object RatingsFetcher {
     suspend fun fetch(context: Context, item: MediaItem): ExternalRatings {
         val imdbId = item.imdb?.takeIf { it.startsWith("tt") }
         val prefs = context.getSharedPreferences("trackit_ratings", Context.MODE_PRIVATE)
-        // v2 key: alpha7 caches must not block the new fallback sources.
-        val cacheKey = "v2:${item.type}:${imdbId ?: item.traktId}"
+        // v3 key: alpha8 caches hold the bogus M33 pill (7d) and must go.
+        val cacheKey = "v3:${item.type}:${imdbId ?: item.traktId}"
         prefs.getString(cacheKey, null)?.let { raw ->
             runCatching {
                 val o = JsonParser.parseString(raw).asJsonObject
@@ -138,9 +155,13 @@ object RatingsFetcher {
                     rtUrl = o.s("rtUrl"),
                     anilist = o.iOrNull("anilist"), anilistUrl = o.s("anilistUrl"),
                     tvmaze = o.dOrNull("tvmaze"), tvmazeUrl = o.s("tvmazeUrl"),
+                    animeRomaji = o.s("animeRomaji"), animeEnglish = o.s("animeEnglish"),
+                    animeNative = o.s("animeNative"),
                 )
-                if (!cached.isEmpty && age < POSITIVE_CACHE_MS) return cached
-                if (cached.isEmpty && age < NEGATIVE_CACHE_MS) return cached
+                // IMDb missing = short TTL even when other pills exist, so
+                // a Cinemeta backfill (recent Indian titles) shows in a day.
+                if (!cached.isEmpty && cached.imdb != null && age < POSITIVE_CACHE_MS) return cached
+                if (age < NEGATIVE_CACHE_MS) return cached
             }
         }
 
@@ -168,7 +189,7 @@ object RatingsFetcher {
                 if (!isAnime(item)) null else {
                     val query = "query(\$s:String){Page(perPage:10){media(search:\$s," +
                         "type:ANIME,sort:SEARCH_MATCH){id averageScore weightedScore " +
-                        "seasonYear format synonyms title{romaji english}}}}"
+                        "seasonYear format synonyms title{romaji english native}}}}"
                     val body = JsonObject().apply {
                         addProperty("query", query)
                         add("variables", JsonObject().apply { addProperty("s", item.title) })
@@ -178,6 +199,13 @@ object RatingsFetcher {
             }
             val wikidataJob = async {
                 if (imdbId == null) null else fetchWikidata(imdbId)
+            }
+            // Extra IMDb-rating route for titles Cinemeta hasn't backfilled
+            // (recent Indian releases). Unreachable from build VM; parsed
+            // defensively + title/year validated, hides if it fails.
+            val imdbApiJob = async {
+                if (imdbId == null) null
+                else getJson("https://api.imdbapi.dev/titles/$imdbId")
             }
 
             // Streamx: IMDb + Metacritic + RT.
@@ -193,12 +221,15 @@ object RatingsFetcher {
                 )
                 val meta = sx.o("metacritic")
                 val rt = sx.o("rottenTomatoes")
-                if (matches(item, sx.s("title"), sx.i("year").takeIf { it > 0 }, rt.s("url")) ||
-                    matches(item, sx.s("title"), sx.i("year").takeIf { it > 0 }, meta.s("url"))
-                ) {
+                // Each source validated by its own URL slug (alpha9 M33 bug).
+                if (slugMatches(item, meta.s("url"))) {
                     result = result.copy(
                         metacritic = meta.o("critics").iOrNull("score"),
                         metacriticUrl = meta.s("url"),
+                    )
+                }
+                if (slugMatches(item, rt.s("url"))) {
+                    result = result.copy(
                         rtScore = rt.o("critics").iOrNull("score"),
                         rtAverage = rt.o("critics").dOrNull("averageRating"),
                         rtUrl = rt.s("url"),
@@ -259,10 +290,35 @@ object RatingsFetcher {
                     .sortedBy { it.i("seasonYear").takeIf { y -> y > 0 } ?: Int.MAX_VALUE }
                     .firstOrNull()
                 val score = best?.iOrNull("weightedScore") ?: best?.iOrNull("averageScore")
-                if (best != null && score != null) {
+                if (best != null) {
                     result = result.copy(
-                        anilist = score,
+                        anilist = score ?: result.anilist,
                         anilistUrl = "https://anilist.co/anime/${best.i("id")}",
+                        animeRomaji = best.o("title").s("romaji"),
+                        animeEnglish = best.o("title").s("english"),
+                        animeNative = best.o("title").s("native"),
+                    )
+                }
+            }
+
+            // imdbapi.dev fallback when Cinemeta/Streamx have no IMDb yet.
+            val ia = imdbApiJob.await()
+            if (ia != null && result.imdb == null) {
+                val iaTitle = ia.s("primaryTitle") ?: ia.s("title") ?: ia.s("name")
+                val iaYear = ia.i("startYear").takeIf { it > 0 }
+                    ?: ia.i("year").takeIf { it > 0 }
+                val ratingObj = ia.o("rating") ?: ia.o("ratings")
+                val value = ratingObj.dOrNull("aggregateRating")
+                    ?: ratingObj.dOrNull("averageRating")
+                    ?: ia.dOrNull("imdbRating") ?: ia.dOrNull("rating")
+                if (value != null && value in 1.0..10.0 &&
+                    (ia.s("id") == imdbId || ia.s("imdbId") == imdbId ||
+                        matches(item, iaTitle, iaYear))
+                ) {
+                    anySourceOk = true
+                    result = result.copy(
+                        imdb = value,
+                        imdbUrl = "https://www.imdb.com/title/$imdbId/",
                     )
                 }
             }
@@ -298,6 +354,9 @@ object RatingsFetcher {
                 result.anilistUrl?.let { addProperty("anilistUrl", it) }
                 result.tvmaze?.let { addProperty("tvmaze", it) }
                 result.tvmazeUrl?.let { addProperty("tvmazeUrl", it) }
+                result.animeRomaji?.let { addProperty("animeRomaji", it) }
+                result.animeEnglish?.let { addProperty("animeEnglish", it) }
+                result.animeNative?.let { addProperty("animeNative", it) }
             }
             prefs.edit().putString(cacheKey, o.toString()).apply()
         }

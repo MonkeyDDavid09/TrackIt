@@ -122,7 +122,7 @@ fun SeeAllScreen(
         when (seg) { 1 -> !it.isShow; 2 -> it.isShow; else -> true }
     }
     val sorted = when (sort) {
-        1 -> filtered.sortedBy { it.title.lowercase() }
+        1 -> filtered.sortedBy { sortKey(it.title, store.ignoreArticles) }
         2 -> filtered.sortedWith(
             compareByDescending<MediaItem> { store.ratingOf(it) }
                 .thenByDescending { it.lastWatchedAt ?: "" }
@@ -133,7 +133,7 @@ fun SeeAllScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
         Spacer(Modifier.height(48.dp))
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -143,10 +143,10 @@ fun SeeAllScreen(
                 Modifier.size(44.dp).clip(CircleShape).border(1.dp, C.Line, CircleShape)
                     .clickable { onBack() },
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(20.dp)) }
+            ) { Icon(Icons.Filled.ArrowBack, "Back", tint = C.Text, modifier = Modifier.size(20.dp)) }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                Text(title, color = C.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val count = if (kind == "history") {
                     store.history.size.takeIf { it > 0 } ?: store.lastHistoryCount
@@ -165,7 +165,7 @@ fun SeeAllScreen(
                 ) {
                     Icon(
                         if (grid) Icons.Filled.ViewList else Icons.Filled.GridView,
-                        "Toggle layout", tint = Color.White, modifier = Modifier.size(19.dp),
+                        "Toggle layout", tint = C.Text, modifier = Modifier.size(19.dp),
                     )
                 }
             }
@@ -193,7 +193,7 @@ fun SeeAllScreen(
                             Poster(h.thumb ?: h.poster, Modifier.size(104.dp, 60.dp), radius = 10)
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(h.title, color = Color.White, fontSize = 15.sp,
+                                Text(h.title, color = C.Text, fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
                                 if (h.season != null && h.episode != null) {
@@ -229,7 +229,7 @@ fun SeeAllScreen(
                             .clickable { sort = (sort + 1) % sorts.size }
                             .padding(horizontal = 14.dp, vertical = 9.dp),
                     ) {
-                        Text("↕ ${sorts[sort]}", color = Color.White, fontSize = 12.sp,
+                        Text("↕ ${sorts[sort]}", color = C.Text, fontSize = 12.sp,
                             maxLines = 1, softWrap = false)
                     }
                 }
@@ -257,7 +257,7 @@ fun SeeAllScreen(
                                     badgeSize = 20,
                                 )
                                 Spacer(Modifier.height(6.dp))
-                                Text(item.title, color = Color.White, fontSize = 11.sp,
+                                Text(item.title, color = C.Text, fontSize = 11.sp,
                                     maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 14.sp)
                                 Text(
                                     listOfNotNull(item.year?.toString(), if (item.isShow) "Show" else "Movie")
@@ -312,7 +312,7 @@ fun YearReviewScreen(store: Store, onBack: () -> Unit, onOpen: (MediaItem) -> Un
         .entries.sortedByDescending { it.value }.take(5)
 
     LazyColumn(
-        Modifier.fillMaxSize().background(Color.Black),
+        Modifier.fillMaxSize().background(C.Bg),
         contentPadding = PaddingValues(bottom = 48.dp),
     ) {
         item {
@@ -325,9 +325,9 @@ fun YearReviewScreen(store: Store, onBack: () -> Unit, onOpen: (MediaItem) -> Un
                     Modifier.size(44.dp).clip(CircleShape).border(1.dp, C.Line, CircleShape)
                         .clickable { onBack() },
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                ) { Icon(Icons.Filled.ArrowBack, "Back", tint = C.Text, modifier = Modifier.size(20.dp)) }
                 Spacer(Modifier.width(14.dp))
-                Text("SEASON $year", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("SEASON $year", color = C.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(18.dp))
             Box(
@@ -340,15 +340,15 @@ fun YearReviewScreen(store: Store, onBack: () -> Unit, onOpen: (MediaItem) -> Un
                     ).padding(20.dp)
             ) {
                 Column {
-                    Text("Your $year in movies and TV", color = Color.White,
+                    Text("Your $year in movies and TV", color = C.Text,
                         fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
-                    Text(fmtDurationLong(totalMin), color = Color.White,
+                    Text(fmtDurationLong(totalMin), color = C.Text,
                         fontSize = 30.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "%,d movies · %,d episodes · %,d shows".format(movies, episodes, shows),
-                        color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp,
+                        color = C.Text.copy(alpha = 0.9f), fontSize = 13.sp,
                     )
                 }
             }
@@ -357,7 +357,7 @@ fun YearReviewScreen(store: Store, onBack: () -> Unit, onOpen: (MediaItem) -> Un
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(18.dp)).background(C.Card).padding(18.dp)
             ) {
-                Text("Watch time by month", color = Color.White, fontSize = 17.sp,
+                Text("Watch time by month", color = C.Text, fontSize = 17.sp,
                     fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(16.dp))
                 Row(
@@ -371,7 +371,7 @@ fun YearReviewScreen(store: Store, onBack: () -> Unit, onOpen: (MediaItem) -> Un
                                 Modifier.width(16.dp)
                                     .height((4 + 96 * v / maxMonth).dp)
                                     .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
-                                    .background(if (v == maxMonth && v > 0) Color(0xFFD6E4F7) else Color(0xFF3A3D42))
+                                    .background(if (v == maxMonth && v > 0) C.Accent else C.Line)
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
@@ -396,7 +396,7 @@ fun YearReviewScreen(store: Store, onBack: () -> Unit, onOpen: (MediaItem) -> Un
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text("Most watched show", color = C.Muted, fontSize = 12.sp)
-                        Text(topShow.title, color = Color.White, fontSize = 16.sp,
+                        Text(topShow.title, color = C.Text, fontSize = 16.sp,
                             fontWeight = FontWeight.Bold, maxLines = 2,
                             overflow = TextOverflow.Ellipsis)
                     }
@@ -408,13 +408,13 @@ fun YearReviewScreen(store: Store, onBack: () -> Unit, onOpen: (MediaItem) -> Un
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                         .clip(RoundedCornerShape(18.dp)).background(C.Card).padding(18.dp)
                 ) {
-                    Text("Top genres", color = Color.White, fontSize = 17.sp,
+                    Text("Top genres", color = C.Text, fontSize = 17.sp,
                         fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(12.dp))
                     val maxG = topGenres.first().value.coerceAtLeast(1)
                     topGenres.forEach { (genre, count) ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(genreLabel(genre), color = Color.White, fontSize = 13.sp,
+                            Text(genreLabel(genre), color = C.Text, fontSize = 13.sp,
                                 modifier = Modifier.width(130.dp), maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
                             Box(

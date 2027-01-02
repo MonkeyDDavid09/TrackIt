@@ -67,6 +67,7 @@ import io.github.monkeyddavid09.trackit.data.EpisodeItem
 import io.github.monkeyddavid09.trackit.data.ExternalRatings
 import io.github.monkeyddavid09.trackit.data.MediaItem
 import io.github.monkeyddavid09.trackit.data.RatingsFetcher
+import io.github.monkeyddavid09.trackit.data.MetadataFetcher
 import io.github.monkeyddavid09.trackit.data.MoctaleFetcher
 import io.github.monkeyddavid09.trackit.data.MoctaleMeter
 import io.github.monkeyddavid09.trackit.data.moctaleUrl
@@ -101,6 +102,8 @@ fun DetailScreen(
     var castExpanded by remember { mutableStateOf(false) }
     var showRate by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
+    var showTrailer by remember { mutableStateOf(false) }
+    var confirmAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var imageTab by remember { mutableStateOf(0) }
     val inLists = remember { mutableStateListOf<Pair<String, Int>>() }
     var toast by remember { mutableStateOf<String?>(null) }
@@ -132,6 +135,46 @@ fun DetailScreen(
             }
             moctaleDone = true
         }
+        // Primary metadata = TMDB-derived (Cinemeta/Streamx meta) unless
+        // the user turned "Use Trakt for metadata" ON (Cinopsys parity).
+        // Trakt remains library/tracking/sync either way.
+        launch {
+            if (!store.useTraktMetadata) {
+                val meta = MetadataFetcher.fetch(context, item)
+                if (meta != null) {
+                    val updated = item.copy(
+                        title = meta.title ?: item.title,
+                        overview = meta.overview ?: item.overview,
+                        genres = meta.genres.ifEmpty { item.genres },
+                        runtime = if (meta.runtimeMin > 0) meta.runtimeMin else item.runtime,
+                    )
+                    updated.poster = meta.poster ?: item.poster
+                    updated.fanart = meta.backdrop ?: item.fanart
+                    updated.logo = meta.logo ?: item.logo
+                    updated.thumb = item.thumb
+                    updated.userRating = item.userRating
+                    updated.watched = item.watched; updated.plays = item.plays
+                    updated.lastWatchedAt = item.lastWatchedAt
+                    updated.watchedEps = item.watchedEps; updated.totalEps = item.totalEps
+                    updated.seasonProgress = item.seasonProgress
+                    updated.nextSeason = item.nextSeason; updated.nextEpisode = item.nextEpisode
+                    updated.nextTitle = item.nextTitle; updated.nextAired = item.nextAired
+                    updated.completedEps = item.completedEps
+                    updated.progressLoaded = item.progressLoaded
+                    updated.favorite = item.favorite
+                    item = updated
+                    // TMDB cast names when Trakt people haven't landed;
+                    // Trakt headshots/characters replace them when they do.
+                    if (cast.isEmpty() && meta.castNames.isNotEmpty()) {
+                        cast.addAll(
+                            meta.directors.map { PersonItem(it, "Director") } +
+                                meta.castNames.map { PersonItem(it, "") }
+                        )
+                        castLoading = false
+                    }
+                }
+            }
+        }
     }
 
     val inWatchlist = (store.watchlistMovies + store.watchlistShows).any { it.key == item.key }
@@ -162,6 +205,15 @@ fun DetailScreen(
                 fresh.favorite = isFavorite
                 if (fresh.poster.isNullOrBlank()) fresh.poster = item.poster
                 if (fresh.fanart.isNullOrBlank()) fresh.fanart = item.fanart
+                if (!store.useTraktMetadata && item.poster != null &&
+                    item.poster!!.contains("metahub.space")
+                ) {
+                    // TMDB artwork already applied: keep it, take only
+                    // tracking/status fields from the Trakt copy.
+                    fresh.poster = item.poster
+                    fresh.fanart = item.fanart ?: fresh.fanart
+                    fresh.logo = item.logo ?: fresh.logo
+                }
                 item = fresh
             }
         }
@@ -263,7 +315,7 @@ fun DetailScreen(
     }
 
     LazyColumn(
-        Modifier.fillMaxSize().background(Color.Black),
+        Modifier.fillMaxSize().background(C.Bg),
         contentPadding = PaddingValues(bottom = 60.dp),
     ) {
         // Backdrop header
@@ -273,7 +325,7 @@ fun DetailScreen(
                 Box(
                     Modifier.fillMaxSize().background(
                         Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent, Color.Black)
+                            listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent, C.Bg)
                         )
                     )
                 )
@@ -309,7 +361,8 @@ fun DetailScreen(
                             .clip(RoundedCornerShape(999.dp))
                             .background(Color.Black.copy(alpha = 0.65f))
                             .clickable {
-                                runCatching {
+                                if (store.inAppTrailer) showTrailer = true
+                                else runCatching {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.trailer)))
                                 }
                             }
@@ -339,10 +392,18 @@ fun DetailScreen(
                             color = C.Muted, fontSize = 13.sp, modifier = Modifier.weight(1f),
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
-                        Text("ⓘ", color = Color.White, fontSize = 17.sp)
+                        Text("ⓘ", color = C.Text, fontSize = 17.sp)
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(item.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(
+                                    when (store.animeTitleLang) {
+                                        "Romaji" -> external?.animeRomaji ?: item.title
+                                        "Native" -> external?.animeNative ?: item.title
+                                        "English" -> external?.animeEnglish ?: item.title
+                                        else -> item.title
+                                    },
+                                    color = C.Text, fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                                )
                     Spacer(Modifier.height(12.dp))
                     // FlowRow: long network names (Netflix) wrap as whole chips,
                     // never squeezed into vertical letters.
@@ -373,9 +434,9 @@ fun DetailScreen(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            // Ratings pills like Cinopsys: Trakt | IMDb | Metacritic | RT.
-            // External scores are keyless (Ratings.kt); missing ones hide,
-            // RT shows % only when the source gives one, else average/10.
+            // Ratings pills like Cinopsys, in the user's Customization
+            // order. NO Moctale pill (alpha9): the whole Moctale Meter
+            // section sits directly below this row.
             val ext = external
             fun openUrl(url: String?) {
                 if (!url.isNullOrBlank()) runCatching {
@@ -387,152 +448,131 @@ fun DetailScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                item {
-                    RatingPill(
-                        badge = {
-                            Box(
-                                Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(C.Pink),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                store.ratingsOrder.forEach { source ->
+                    when (source) {
+                        "Trakt" -> {
+                            item {
+                                RatingPill(
+                                    badge = {
+                                        Box(
+                                            Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(C.Pink),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                        }
+                                    },
+                                    value = String.format("%.1f", item.rating),
+                                ) {
+                                    openUrl(
+                                        if (item.isShow) "https://trakt.tv/shows/${item.slug}"
+                                        else "https://trakt.tv/movies/${item.slug}"
+                                    )
+                                }
                             }
-                        },
-                        value = String.format("%.1f", item.rating),
-                    ) {
-                        openUrl(
-                            if (item.isShow) "https://trakt.tv/shows/${item.slug}"
-                            else "https://trakt.tv/movies/${item.slug}"
-                        )
-                    }
-                }
-                if (item.votes > 0) {
-                    item {
-                        Text("${item.votes} votes", color = C.Muted, fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    }
-                }
-                if (ext?.imdb != null) {
-                    item {
-                        RatingPill(
-                            badge = {
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFFF5C518))
-                                        .padding(horizontal = 5.dp, vertical = 3.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text("IMDb", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                            if (item.votes > 0) {
+                                item {
+                                    Text("${item.votes} votes", color = C.Muted, fontSize = 12.sp, maxLines = 1, softWrap = false)
                                 }
-                            },
-                            value = String.format("%.1f", ext.imdb),
-                        ) { openUrl(ext.imdbUrl) }
-                    }
-                }
-                if (ext?.metacritic != null) {
-                    item {
-                        RatingPill(
-                            badge = {
-                                Box(
-                                    Modifier.size(22.dp).clip(CircleShape).background(Color(0xFFFFCC34)),
-                                    contentAlignment = Alignment.Center,
+                            }
+                        }
+                        "IMDb" -> if (ext?.imdb != null) {
+                            item {
+                                RatingPill(
+                                    badge = {
+                                        Box(
+                                            Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFFF5C518))
+                                                .padding(horizontal = 5.dp, vertical = 3.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("IMDb", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                        }
+                                    },
+                                    value = String.format("%.1f", ext.imdb),
+                                ) { openUrl(ext.imdbUrl) }
+                            }
+                        }
+                        "Metacritic" -> if (ext?.metacritic != null) {
+                            item {
+                                RatingPill(
+                                    badge = {
+                                        Box(
+                                            Modifier.size(22.dp).clip(CircleShape).background(Color(0xFFFFCC34)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("M", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                        }
+                                    },
+                                    value = "${ext.metacritic}",
+                                ) { openUrl(ext.metacriticUrl) }
+                            }
+                        }
+                        "Rotten Tomatoes" -> if (ext?.rtScore != null || ext?.rtAverage != null) {
+                            item {
+                                RatingPill(
+                                    badge = { Text("🍅", fontSize = 17.sp) },
+                                    value = if (ext.rtScore != null) "${ext.rtScore}%"
+                                        else String.format("%.1f/10", ext.rtAverage),
+                                ) { openUrl(ext.rtUrl) }
+                            }
+                        }
+                        "AniList" -> if (ext?.anilist != null) {
+                            item {
+                                RatingPill(
+                                    badge = {
+                                        Box(
+                                            Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF02A9FF))
+                                                .padding(horizontal = 5.dp, vertical = 3.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("AniList", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                        }
+                                    },
+                                    value = "${ext.anilist}%",
+                                ) { openUrl(ext.anilistUrl) }
+                            }
+                        }
+                        "TVmaze" -> if (ext?.tvmaze != null) {
+                            item {
+                                RatingPill(
+                                    badge = {
+                                        Box(
+                                            Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF3C948B))
+                                                .padding(horizontal = 5.dp, vertical = 3.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("TVmaze", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                        }
+                                    },
+                                    value = String.format("%.1f", ext.tvmaze),
+                                ) { openUrl(ext.tvmazeUrl) }
+                            }
+                        }
+                        "You" -> if (store.ratingOf(item) > 0) {
+                            item {
+                                Row(
+                                    Modifier.clip(RoundedCornerShape(999.dp)).background(C.BlueBadge)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("M", color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                    Icon(Icons.Filled.Star, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("You: ${store.ratingOf(item)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
-                            },
-                            value = "${ext.metacritic}",
-                        ) { openUrl(ext.metacriticUrl) }
-                    }
-                }
-                if (ext?.rtScore != null || ext?.rtAverage != null) {
-                    item {
-                        RatingPill(
-                            badge = { Text("🍅", fontSize = 17.sp) },
-                            value = if (ext.rtScore != null) "${ext.rtScore}%"
-                                else String.format("%.1f/10", ext.rtAverage),
-                        ) { openUrl(ext.rtUrl) }
-                    }
-                }
-                if (ext?.anilist != null) {
-                    item {
-                        RatingPill(
-                            badge = {
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF02A9FF))
-                                        .padding(horizontal = 5.dp, vertical = 3.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text("AniList", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
-                                }
-                            },
-                            value = "${ext.anilist}%",
-                        ) { openUrl(ext.anilistUrl) }
-                    }
-                }
-                if (ext?.tvmaze != null) {
-                    item {
-                        RatingPill(
-                            badge = {
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF3C948B))
-                                        .padding(horizontal = 5.dp, vertical = 3.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text("TVmaze", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
-                                }
-                            },
-                            value = String.format("%.1f", ext.tvmaze),
-                        ) { openUrl(ext.tvmazeUrl) }
-                    }
-                }
-                // Moctale Meter pill; when the meter itself is blocked/
-                // missing, a link-out pill still opens the Moctale page.
-                val moctaleLink = moctale?.url ?: moctaleUrl(item)
-                if (moctale != null) {
-                    item {
-                        RatingPill(
-                            badge = {
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFFE8B33D))
-                                        .padding(horizontal = 5.dp, vertical = 3.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text("Moctale", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
-                                }
-                            },
-                            value = "${moctale!!.leadingPct}% ${moctale!!.leadingLabel}",
-                        ) { openUrl(moctale!!.url) }
-                    }
-                } else if (moctaleDone && moctaleLink != null) {
-                    item {
-                        RatingPill(
-                            badge = {
-                                Box(
-                                    Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF3A3D42))
-                                        .padding(horizontal = 5.dp, vertical = 3.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text("Moctale", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
-                                }
-                            },
-                            value = "↗",
-                        ) { openUrl(moctaleLink) }
+                            }
+                        }
                     }
                 }
                 if (ratingsLoading && ext == null) {
                     item { RatingsShimmerPill() }
                 }
-                if (store.ratingOf(item) > 0) {
-                    item {
-                        Row(
-                            Modifier.clip(RoundedCornerShape(999.dp)).background(C.BlueBadge)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.Star, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("You: ${store.ratingOf(item)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
             }
+            // Whole Moctale Meter section directly below the ratings row.
+            Spacer(Modifier.height(14.dp))
+            MoctaleMeterSection(
+                meter = moctale, done = moctaleDone,
+                link = moctale?.url ?: moctaleUrl(item),
+                onOpen = { openUrl(it) },
+            )
             Spacer(Modifier.height(16.dp))
             // Action buttons
             Row(
@@ -552,7 +592,7 @@ fun DetailScreen(
                     }
                     ActionButton(
                         label = "Mark as watched",
-                        icon = { Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(19.dp)) },
+                        icon = { Icon(Icons.Filled.Check, null, tint = C.Text, modifier = Modifier.size(19.dp)) },
                         filled = false, modifier = Modifier.weight(1.25f),
                     ) {
                         store.markWatched(item) { ok -> toast = if (ok) "Marked as watched" else "Could not update Trakt" }
@@ -560,10 +600,17 @@ fun DetailScreen(
                 } else {
                     ActionButton(
                         label = if (isWatched) "Watched" else "Mark as watched",
-                        icon = { Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(20.dp)) },
+                        icon = { Icon(Icons.Filled.Check, null, tint = C.Text, modifier = Modifier.size(20.dp)) },
                         filled = isWatched, modifier = Modifier.weight(1.2f),
                     ) {
-                        if (isWatched) store.removeWatched(item) { ok -> toast = if (ok) "Removed from watched" else "Could not update Trakt" }
+                        if (isWatched) {
+                            val remove = {
+                                store.removeWatched(item) { ok -> toast = if (ok) "Removed from watched" else "Could not update Trakt" }
+                            }
+                            if (store.confirmDeletions) {
+                                confirmAction = "Remove ${item.title} from watched?" to remove
+                            } else remove()
+                        }
                         else store.markWatched(item) { ok -> toast = if (ok) "Marked as watched" else "Could not update Trakt" }
                     }
                     ActionButton(
@@ -605,33 +652,76 @@ fun DetailScreen(
                 }
             }
             Spacer(Modifier.height(20.dp))
-            // Rate / Lists / Comments / More circles
+            // Rate / Lists / Comments / More circles, in the user's
+            // Customization order (alpha9).
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                CircleAction("Rate", onClick = { showRate = true }) {
-                    Icon(Icons.Filled.Star, null, tint = Color.White, modifier = Modifier.size(26.dp))
-                }
-                CircleAction("Lists", onClick = { toast = "Lists: use the Lists tab to manage" }) {
-                    Icon(Icons.Outlined.PlaylistAdd, null, tint = Color.White, modifier = Modifier.size(26.dp))
-                }
-                Box {
-                    CircleAction("Comments", onClick = { toast = "Comments are read-only in TrackIt" }) {
-                        Icon(Icons.Outlined.ChatBubbleOutline, null, tint = Color.White, modifier = Modifier.size(26.dp))
-                    }
-                    if (item.commentCount > 0) {
-                        Box(
-                            Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
-                                .clip(RoundedCornerShape(999.dp)).background(C.Accent)
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        ) {
-                            Text("${item.commentCount}", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                store.actionOrder.forEach { action ->
+                    when (action) {
+                        "Rate" -> CircleAction("Rate", onClick = { showRate = true }) {
+                            Icon(Icons.Filled.Star, null, tint = C.Text, modifier = Modifier.size(26.dp))
+                        }
+                        "Lists" -> CircleAction("Lists", onClick = { toast = "Lists: use the Lists tab to manage" }) {
+                            Icon(Icons.Outlined.PlaylistAdd, null, tint = C.Text, modifier = Modifier.size(26.dp))
+                        }
+                        "Comments" -> Box {
+                            CircleAction("Comments", onClick = { toast = "Comments are read-only in TrackIt" }) {
+                                Icon(Icons.Outlined.ChatBubbleOutline, null, tint = C.Text, modifier = Modifier.size(26.dp))
+                            }
+                            if (item.commentCount > 0) {
+                                Box(
+                                    Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
+                                        .clip(RoundedCornerShape(999.dp)).background(C.Accent)
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text("${item.commentCount}", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        "More" -> CircleAction("More", onClick = { showMore = true }) {
+                            Icon(Icons.Filled.KeyboardArrowDown, "More", tint = C.Text, modifier = Modifier.size(26.dp))
                         }
                     }
                 }
-                CircleAction("More", onClick = { showMore = true }) {
-                    Icon(Icons.Filled.KeyboardArrowDown, "More", tint = Color.White, modifier = Modifier.size(26.dp))
+            }
+            // Integrations buttons (Settings > Integrations): open the
+            // title in Stremio / Nuvio / Plex when enabled.
+            if (store.showStremio || store.showNuvio || store.showPlex) {
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    fun openExternal(url: String) {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }
+                    }
+                    if (store.showStremio) {
+                        IntegrationButton("Stremio", Modifier.weight(1f)) {
+                            val type = if (item.isShow) "series" else "movie"
+                            if (!item.imdb.isNullOrBlank()) {
+                                openExternal("https://web.stremio.com/#/detail/$type/${item.imdb}")
+                            } else {
+                                openExternal("https://web.stremio.com/#/search?query=" +
+                                    Uri.encode(item.title))
+                            }
+                        }
+                    }
+                    if (store.showNuvio) {
+                        IntegrationButton("Nuvio", Modifier.weight(1f)) {
+                            openExternal("https://www.google.com/search?q=" +
+                                Uri.encode("${item.title} ${item.year ?: ""} Nuvio"))
+                        }
+                    }
+                    if (store.showPlex) {
+                        IntegrationButton("Plex", Modifier.weight(1f)) {
+                            openExternal("https://app.plex.tv/desktop/#!/search?query=" +
+                                Uri.encode(item.title))
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(20.dp))
@@ -645,11 +735,11 @@ fun DetailScreen(
                 }
                 // Synopsis
                 Column(Modifier.padding(horizontal = 16.dp)) {
-                    Text("Synopsis", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Synopsis", color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
                     Text(
                         item.overview.ifBlank { "No synopsis available." },
-                        color = Color(0xFFC9CDD6), fontSize = 14.sp, lineHeight = 19.sp,
+                        color = C.Text.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 19.sp,
                         maxLines = if (synopsisExpanded) Int.MAX_VALUE else 4,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -661,6 +751,12 @@ fun DetailScreen(
                 }
             }
         }
+        // Detail sections in the user's Customization order (alpha9).
+        // Moctale Meter is NOT here: Rohit wants it directly below the
+        // ratings row, inside the header item above.
+        store.detailSectionOrder.forEach { section ->
+            when (section) {
+                "Community ratings" -> {
         // Community ratings
         item {
             Row(
@@ -672,69 +768,15 @@ fun DetailScreen(
                 Text("↗", color = C.Accent, fontSize = 17.sp)
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    "Community ratings", color = Color.White, fontSize = 15.sp,
+                    "Community ratings", color = C.Text, fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
                 )
                 Icon(Icons.Filled.ChevronRight, null, tint = C.Muted)
             }
             Spacer(Modifier.height(24.dp))
         }
-        // Moctale Meter breakdown (only when real meter data loaded)
-        if (moctale != null) {
-            item {
-                val m = moctale!!
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(16.dp)).background(C.Card)
-                        .clickable {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(m.url)))
-                            }
-                        }
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Moctale Meter", color = Color.White, fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            "${m.votesFor}/${m.votesTotal} votes", color = C.Muted,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    listOf(
-                        Triple("Perfection", m.perfection, Color(0xFF22C55E)),
-                        Triple("Go For It", m.goForIt, Color(0xFFA8C7FA)),
-                        Triple("Timepass", m.timepass, Color(0xFFF59E0B)),
-                        Triple("Skip", m.skip, Color(0xFFE5484D)),
-                    ).forEach { (label, pct, color) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(label, color = C.Muted, fontSize = 13.sp, modifier = Modifier.width(86.dp))
-                            Box(
-                                Modifier.weight(1f).height(8.dp)
-                                    .clip(RoundedCornerShape(999.dp)).background(C.Card2)
-                            ) {
-                                Box(
-                                    Modifier.fillMaxWidth((pct.coerceAtLeast(0)) / 100f).height(8.dp)
-                                        .clip(RoundedCornerShape(999.dp)).background(color)
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                if (pct < 0) "<1%" else "$pct%",
-                                color = Color.White, fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.width(38.dp),
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
                 }
-                Spacer(Modifier.height(24.dp))
-            }
-        }
+                "Cast & Crew" -> {
         // Cast & Crew (skeleton while the parallel fetch lands)
         if (castLoading && cast.isEmpty()) {
             item {
@@ -787,7 +829,7 @@ fun DetailScreen(
                             }
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                person.name, color = Color.White, fontSize = 13.sp,
+                                person.name, color = C.Text, fontSize = 13.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                             Text(
@@ -818,7 +860,7 @@ fun DetailScreen(
                                 }
                                 Spacer(Modifier.width(14.dp))
                                 Column {
-                                    Text(person.name, color = Color.White, fontSize = 14.sp,
+                                    Text(person.name, color = C.Text, fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold)
                                     Text(person.role, color = C.Muted, fontSize = 12.sp)
                                 }
@@ -829,6 +871,8 @@ fun DetailScreen(
                 Spacer(Modifier.height(26.dp))
             }
         }
+                }
+                "Seasons" -> {
         // Seasons
         if (item.isShow && seasonsLoading && seasons.isEmpty()) {
             item {
@@ -882,7 +926,7 @@ fun DetailScreen(
                     ) {
                         Text(
                             if (season.number == 0) "Specials" else "Season ${season.number}",
-                            color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                            color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
                         )
                         if (total > 0 && watchedCount >= total) CheckBadge()
@@ -920,6 +964,8 @@ fun DetailScreen(
             }
             item { Spacer(Modifier.height(18.dp)) }
         }
+                }
+                "Release Dates" -> {
         // Release dates (movie)
         if (!item.isShow && item.released != null) {
             item {
@@ -935,10 +981,14 @@ fun DetailScreen(
                 Spacer(Modifier.height(26.dp))
             }
         }
+                }
+                "More like this" -> {
         // More like this
         if (related.isNotEmpty()) {
             item { PosterRail(store, "More like this", related, onOpen) }
         }
+                }
+                "Videos" -> {
         // Videos
         if (!item.trailer.isNullOrBlank()) {
             item {
@@ -967,7 +1017,7 @@ fun DetailScreen(
                                 Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(32.dp))
                             }
                             Text(
-                                "Trailer", color = Color.White, fontSize = 14.sp,
+                                "Trailer", color = C.Text, fontSize = 14.sp,
                                 modifier = Modifier.align(Alignment.BottomStart).padding(14.dp),
                             )
                         }
@@ -975,6 +1025,8 @@ fun DetailScreen(
                 }
             }
         }
+                }
+                "Images" -> {
         // Images
         item {
             Spacer(Modifier.height(26.dp))
@@ -987,14 +1039,14 @@ fun DetailScreen(
                     val selected = imageTab == i
                     Row(
                         Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) Color(0xFF2C3444) else Color.Transparent)
+                            .background(if (selected) C.Pill else Color.Transparent)
                             .border(1.dp, C.Line, RoundedCornerShape(999.dp))
                             .clickable { imageTab = i }
                             .padding(horizontal = 13.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (selected) Text("✓ ", color = C.Accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text(label, color = if (selected) C.Accent else Color.White, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                        Text(label, color = if (selected) C.Accent else C.Text, fontSize = 13.sp, maxLines = 1, softWrap = false)
                     }
                     if (i == 0) Spacer(Modifier.width(8.dp))
                 }
@@ -1017,6 +1069,8 @@ fun DetailScreen(
                 }
             }
         }
+                }
+                "In lists" -> {
         // In lists: only when Trakt actually returns lists for this title.
         if (inLists.isNotEmpty()) {
             item {
@@ -1035,7 +1089,7 @@ fun DetailScreen(
                             Poster(item.poster, Modifier.width(92.dp).height(138.dp), radius = 10)
                             Spacer(Modifier.height(12.dp))
                             Text(
-                                name, color = Color.White, fontSize = 15.sp,
+                                name, color = C.Text, fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold, maxLines = 2,
                                 overflow = TextOverflow.Ellipsis, lineHeight = 18.sp,
                             )
@@ -1046,13 +1100,65 @@ fun DetailScreen(
                 }
             }
         }
+                }
+            }
+        }
     }
 
+    confirmAction?.let { (message, action) ->
+        AlertDialog(
+            onDismissRequest = { confirmAction = null },
+            containerColor = C.Card,
+            title = { Text("Are you sure?", color = C.Text) },
+            text = { Text(message, color = C.Muted) },
+            confirmButton = {
+                TextButton(onClick = { confirmAction = null; action() }) {
+                    Text("Yes", color = C.Red)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmAction = null }) {
+                    Text("Cancel", color = C.Accent)
+                }
+            },
+        )
+    }
+    if (showTrailer && !item.trailer.isNullOrBlank()) {
+        AlertDialog(
+            onDismissRequest = { showTrailer = false },
+            containerColor = C.Card,
+            title = { Text("Trailer", color = C.Text) },
+            text = {
+                val videoId = Regex("[?&]v=([A-Za-z0-9_-]{6,})")
+                    .find(item.trailer!!)?.groupValues?.get(1)
+                    ?: Regex("youtu\\.be/([A-Za-z0-9_-]{6,})")
+                        .find(item.trailer!!)?.groupValues?.get(1)
+                if (videoId != null) {
+                    androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { ctx ->
+                            android.webkit.WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                loadUrl("https://www.youtube.com/embed/$videoId?autoplay=1")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(220.dp),
+                    )
+                } else {
+                    Text("Trailer link can't play in-app.", color = C.Muted)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTrailer = false }) {
+                    Text("Close", color = C.Accent)
+                }
+            },
+        )
+    }
     if (showRate) {
         AlertDialog(
             onDismissRequest = { showRate = false },
             containerColor = C.Card,
-            title = { Text("Rate ${item.title}", color = Color.White) },
+            title = { Text("Rate ${item.title}", color = C.Text) },
             text = {
                 Column {
                     (1..10).chunked(5).forEach { row ->
@@ -1071,7 +1177,7 @@ fun DetailScreen(
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("$r", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Text("$r", color = C.Text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 }
                             }
                         }
@@ -1088,7 +1194,7 @@ fun DetailScreen(
         AlertDialog(
             onDismissRequest = { showMore = false },
             containerColor = C.Card,
-            title = { Text(item.title, color = Color.White) },
+            title = { Text(item.title, color = C.Text) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     MoreRow(if (isFavorite) "Remove from favourites" else "Add to favourites") {
@@ -1105,17 +1211,27 @@ fun DetailScreen(
                     }
                     if (item.isShow) {
                         MoreRow("Drop show") {
-                            store.dropShow(item) { ok ->
-                                toast = if (ok) "Dropped" else "Could not update Trakt"
+                            val drop = {
+                                store.dropShow(item) { ok ->
+                                    toast = if (ok) "Dropped" else "Could not update Trakt"
+                                }
                             }
+                            if (store.confirmDeletions) {
+                                confirmAction = "Drop ${item.title}?" to drop
+                            } else drop()
                             showMore = false
                         }
                     }
                     if (isWatched) {
                         MoreRow("Remove from watched") {
-                            store.removeWatched(item) { ok ->
-                                toast = if (ok) "Removed from watched" else "Could not update Trakt"
+                            val remove = {
+                                store.removeWatched(item) { ok ->
+                                    toast = if (ok) "Removed from watched" else "Could not update Trakt"
+                                }
                             }
+                            if (store.confirmDeletions) {
+                                confirmAction = "Remove ${item.title} from watched?" to remove
+                            } else remove()
                             showMore = false
                         }
                     }
@@ -1131,7 +1247,7 @@ fun DetailScreen(
 @Composable
 private fun MoreRow(label: String, onClick: () -> Unit) {
     Text(
-        label, color = Color.White, fontSize = 15.sp,
+        label, color = C.Text, fontSize = 15.sp,
         modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 12.dp),
     )
 }
@@ -1162,7 +1278,7 @@ private fun ActionButton(
     Row(
         modifier.height(56.dp).clip(RoundedCornerShape(999.dp))
             .background(if (filled) Color(0xFF33415E) else Color.Transparent)
-            .border(1.dp, Color(0xFF3A3D42), RoundedCornerShape(999.dp))
+            .border(1.dp, C.Line, RoundedCornerShape(999.dp))
             .clickable { onClick() }
             .padding(horizontal = 10.dp),
         horizontalArrangement = Arrangement.Center,
@@ -1170,7 +1286,7 @@ private fun ActionButton(
     ) {
         icon()
         Spacer(Modifier.width(8.dp))
-        Text(label, color = if (filled) C.Accent else Color.White, fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        Text(label, color = if (filled) C.Accent else C.Text, fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
     }
 }
 
@@ -1179,12 +1295,12 @@ private fun CircleAction(label: String, onClick: () -> Unit = {}, icon: @Composa
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(72.dp).clip(CircleShape)
-                .border(1.dp, Color(0xFF3A3D42), CircleShape)
+                .border(1.dp, C.Line, CircleShape)
                 .clickable { onClick() },
             contentAlignment = Alignment.Center,
         ) { icon() }
         Spacer(Modifier.height(6.dp))
-        Text(label, color = Color.White, fontSize = 13.sp)
+        Text(label, color = C.Text, fontSize = 13.sp)
     }
 }
 
@@ -1194,7 +1310,7 @@ fun EpisodeRow(store: Store, show: MediaItem, ep: EpisodeItem, onDone: (Boolean)
         androidx.compose.runtime.mutableStateOf(ep.watched)
     }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF101114))
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Card)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1203,7 +1319,7 @@ fun EpisodeRow(store: Store, show: MediaItem, ep: EpisodeItem, onDone: (Boolean)
         Column(Modifier.weight(1f)) {
             Text(
                 "S%02dE%02d  %s".format(ep.season, ep.number, ep.title),
-                color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                color = C.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
@@ -1251,7 +1367,7 @@ private fun ReleaseRow(label: String, country: String?, date: String) {
         Modifier.fillMaxWidth().padding(vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text(label, color = C.Text, fontSize = 15.sp, modifier = Modifier.weight(1f))
         if (!country.isNullOrBlank()) {
             Text(country.uppercase(), color = C.Muted, fontSize = 13.sp)
             Spacer(Modifier.width(10.dp))
@@ -1270,7 +1386,7 @@ private fun RatingPill(badge: @Composable () -> Unit, value: String, onClick: ()
     ) {
         badge()
         Spacer(Modifier.width(8.dp))
-        Text(value, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        Text(value, color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
     }
 }
 
@@ -1290,4 +1406,113 @@ private fun RatingsShimmerPill() {
             .clip(RoundedCornerShape(999.dp))
             .background(C.Card2.copy(alpha = alpha))
     )
+}
+
+/**
+ * Whole Moctale Meter section (alpha9 — NO pill in the ratings row):
+ * headline verdict % + Perfection/Go For It/Timepass/Skip bars + votes.
+ * Fetch is Cloudflare-conditional: when Moctale blocks the request the
+ * section shows an honest link-out card, never invented percentages.
+ */
+@Composable
+fun MoctaleMeterSection(
+    meter: MoctaleMeter?, done: Boolean, link: String?,
+    onOpen: (String?) -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(16.dp)).background(C.cardGlass)
+            .clickable(enabled = link != null) { onOpen(link) }
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFFE8B33D))
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    "Moctale", color = Color.Black, fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "Moctale Meter", color = C.Text, fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+            )
+            when {
+                meter != null -> Text(
+                    "${meter.votesFor}/${meter.votesTotal} votes",
+                    color = C.Muted, fontSize = 12.sp,
+                )
+                done -> Text("Open on Moctale ↗", color = C.Accent, fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold)
+                else -> Text("Loading…", color = C.Muted, fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (meter != null) {
+            Text(
+                "${meter.leadingPct}% ${meter.leadingLabel}",
+                color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(10.dp))
+            listOf(
+                Triple("Perfection", meter.perfection, Color(0xFF22C55E)),
+                Triple("Go For It", meter.goForIt, Color(0xFFA8C7FA)),
+                Triple("Timepass", meter.timepass, Color(0xFFF59E0B)),
+                Triple("Skip", meter.skip, Color(0xFFE5484D)),
+            ).forEach { (label, pct, color) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, color = C.Muted, fontSize = 13.sp, modifier = Modifier.width(86.dp))
+                    Box(
+                        Modifier.weight(1f).height(8.dp)
+                            .clip(RoundedCornerShape(999.dp)).background(C.Card2)
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth((pct.coerceAtLeast(0)) / 100f).height(8.dp)
+                                .clip(RoundedCornerShape(999.dp)).background(color)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (pct < 0) "<1%" else "$pct%",
+                        color = C.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.width(38.dp),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        } else if (done) {
+            Text(
+                "Meter couldn't load here — Moctale blocks automated access. " +
+                    "Tap to see the live meter on Moctale.",
+                color = C.Muted, fontSize = 13.sp, lineHeight = 17.sp,
+            )
+        } else {
+            repeat(4) {
+                Box(
+                    Modifier.fillMaxWidth().height(8.dp)
+                        .clip(RoundedCornerShape(999.dp)).background(C.Card2)
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun IntegrationButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(48.dp).clip(RoundedCornerShape(999.dp))
+            .background(C.Card)
+            .border(1.dp, C.Line, RoundedCornerShape(999.dp))
+            .clickable { onClick() },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.width(6.dp))
+        Text("↗", color = C.Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
 }
