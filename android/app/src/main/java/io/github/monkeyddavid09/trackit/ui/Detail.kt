@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AccessTime
@@ -172,6 +173,7 @@ fun DetailScreen(
     var boxOfficeDone by remember(initial.key) {
         mutableStateOf(seededBoxOffice != null)
     }
+    var detailRefreshing by remember(initial.key) { mutableStateOf(false) }
     var franchise by remember(initial.key) { mutableStateOf(seededFranchise) }
     var filler by remember(initial.key) { mutableStateOf(seededFiller) }
     val detailScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -205,9 +207,9 @@ fun DetailScreen(
             if (!item.isShow && !boxOfficeDone) {
                 // Partial figures paint as soon as Wikipedia/Wikidata
                 // land; Sacnilk India figures merge in after.
-                boxOffice = BoxOfficeFetcher.fetch(context, item) { partial ->
+                boxOffice = BoxOfficeFetcher.fetch(context, item, onPartial = { partial ->
                     if (boxOffice == null) boxOffice = partial
-                } ?: boxOffice
+                }) ?: boxOffice
                 boxOfficeDone = true
             }
         }
@@ -392,6 +394,25 @@ fun DetailScreen(
         episodesLoaded.add(sn)
     }
 
+    @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = detailRefreshing,
+        onRefresh = {
+            // Alpha17 pull-to-refresh: bypass box-office cache
+            // (live Sacnilk) and re-pull ratings/Moctale.
+            detailRefreshing = true
+            detailScope.launch {
+                if (!item.isShow) {
+                    boxOffice = BoxOfficeFetcher.fetch(
+                        context, item, forceRefresh = true,
+                    ) ?: boxOffice
+                    boxOfficeDone = true
+                }
+                detailRefreshing = false
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) {
     LazyColumn(
         Modifier.fillMaxSize().background(C.Bg),
         contentPadding = PaddingValues(bottom = 60.dp),
@@ -1203,7 +1224,18 @@ fun DetailScreen(
         // Movies always get the section: loading state first, then
         // figures or an honest note — never silently absent.
         if (!item.isShow) {
-            item { BoxOfficeSection(boxOffice, boxOfficeDone) }
+            item {
+            BoxOfficeSection(boxOffice, boxOfficeDone, onRefresh = {
+                detailScope.launch {
+                    detailRefreshing = true
+                    boxOffice = BoxOfficeFetcher.fetch(
+                        context, item, forceRefresh = true,
+                    ) ?: boxOffice
+                    boxOfficeDone = true
+                    detailRefreshing = false
+                }
+            })
+        }
         }
                 }
                 "Franchise" -> {
@@ -1471,6 +1503,7 @@ fun DetailScreen(
             },
         )
     }
+    } // PullToRefreshBox
 }
 
 @Composable
@@ -1860,11 +1893,34 @@ fun WhereToWatchSection(
 }
 
 /** Box office (alpha11, movies only): budget + worldwide + India net /
- *  opening where known, currency kept, source labelled per figure. */
+ *  opening where known, currency kept, source labelled per figure.
+ *  Alpha17: live Sacnilk block (India nett/gross, worldwide,
+ *  overseas, latest day, day-wise recent table, verdict, updated
+ *  timestamp, est. marked) + refresh bypassing cache. */
 @Composable
-fun BoxOfficeSection(boxOffice: BoxOffice?, done: Boolean = true) {
+fun BoxOfficeSection(
+    boxOffice: BoxOffice?, done: Boolean = true,
+    onRefresh: (() -> Unit)? = null,
+) {
     Spacer(Modifier.height(26.dp))
-    SectionTitle("Box office", modifier = Modifier.padding(horizontal = 16.dp))
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f)) { SectionTitle("Box office") }
+        if (onRefresh != null) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape)
+                    .background(C.cardGlass).clickable { onRefresh() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Refresh, "Refresh box office",
+                    tint = C.Text, modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
     Spacer(Modifier.height(14.dp))
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp)
@@ -1886,7 +1942,13 @@ fun BoxOfficeSection(boxOffice: BoxOffice?, done: Boolean = true) {
             BoxOfficeRow("Box office (worldwide)", it.display, boxOffice?.grossSource)
         }
         boxOffice?.indiaNet?.let {
-            BoxOfficeRow("India net", it.display, "Sacnilk")
+            BoxOfficeRow("India nett", it.display, "Sacnilk")
+        }
+        boxOffice?.indiaGross?.let {
+            BoxOfficeRow("India gross", it.display, "Sacnilk")
+        }
+        boxOffice?.overseas?.let {
+            BoxOfficeRow("Overseas", it.display, "Sacnilk")
         }
         boxOffice?.opening?.let {
             BoxOfficeRow("Opening day (India)", it.display, "Sacnilk")
@@ -1896,6 +1958,69 @@ fun BoxOfficeSection(boxOffice: BoxOffice?, done: Boolean = true) {
                 note, color = C.Muted, fontSize = 13.sp,
                 modifier = Modifier.padding(vertical = 13.dp),
             )
+        }
+        // Alpha17 live Sacnilk: latest day + day-wise + updated.
+        boxOffice?.sacnilk?.let { live ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Sacnilk live" +
+                    (live.dayCount?.let { " · $it days" } ?: "") +
+                    (live.updatedLabel?.let { " · updated $it" } ?: ""),
+                color = C.Accent, fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+            live.verdict?.let {
+                BoxOfficeRow("Verdict", it, "Sacnilk")
+            }
+            if (live.latestDay != null && live.latestNet != null) {
+                BoxOfficeRow(
+                    "Latest · Day ${live.latestDay}" +
+                        if (live.estimatedLatest) " (est.)" else "",
+                    live.latestNet.display, "Sacnilk",
+                )
+            }
+            if (live.days.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Text(
+                        "Day", color = C.Muted, fontSize = 11.sp,
+                        modifier = Modifier.weight(1.4f),
+                    )
+                    Text(
+                        "India nett", color = C.Muted, fontSize = 11.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "India gross", color = C.Muted, fontSize = 11.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                live.days.takeLast(7).forEach { d ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Day ${d.day} · ${d.dateLabel}" +
+                                if (d.estimated) " est." else "",
+                            color = C.Text, fontSize = 13.sp,
+                            modifier = Modifier.weight(1.4f),
+                        )
+                        Text(
+                            d.net?.display ?: "—", color = C.Text,
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            d.gross?.display ?: "—", color = C.Muted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
         }
     }
 }
