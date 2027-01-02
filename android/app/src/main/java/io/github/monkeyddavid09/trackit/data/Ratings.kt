@@ -174,7 +174,11 @@ object RatingsFetcher {
         this?.get(k)?.takeIf { !it.isJsonNull }
             ?.let { runCatching { it.asInt }.getOrNull() }?.takeIf { it > 0 }
 
-    suspend fun fetch(context: Context, item: MediaItem): ExternalRatings {
+    suspend fun fetch(context: Context, item: MediaItem): ExternalRatings =
+        guardedSection(context, "ratings") { fetchInternal(context, item) }
+            ?: ExternalRatings()
+
+    private suspend fun fetchInternal(context: Context, item: MediaItem): ExternalRatings {
         val imdbId = item.imdb?.takeIf { it.startsWith("tt") }
         val prefs = context.getSharedPreferences("trackit_ratings", Context.MODE_PRIVATE)
         // v4 key: alpha9 caches lack Letterboxd/RT-audience (7d) and
@@ -260,7 +264,7 @@ object RatingsFetcher {
 
             // Streamx: IMDb + Metacritic + RT.
             val sx = streamxJob.await()
-            if (sx != null && sx.get("ok")?.takeIf { !it.isJsonNull }?.asBoolean == true &&
+            if (sx != null && runCatching { sx.get("ok")?.takeIf { !it.isJsonNull }?.asBoolean }.getOrNull() == true &&
                 sx.s("id") == imdbId
             ) {
                 anySourceOk = true
