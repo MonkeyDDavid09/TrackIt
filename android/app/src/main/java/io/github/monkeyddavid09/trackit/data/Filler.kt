@@ -76,9 +76,15 @@ fun parseAnimeFillerList(html: String): Map<Int, FillerType> {
     val out = mutableMapOf<Int, FillerType>()
     for ((type, labels) in sections) {
         for (label in labels) {
-            val idx = text.indexOf(label, ignoreCase = true)
+            // Alpha14: anchor labels — plain indexOf("Filler Episodes")
+            // matches inside "Mixed Canon/Filler Episodes", so pure
+            // filler (Naruto 143-219) was never parsed.
+            val idx = Regex(
+                "(?<![\\w/])" + Regex.escape(label) + "\\s*:",
+                RegexOption.IGNORE_CASE,
+            ).find(text)?.range?.first ?: -1
             if (idx < 0) continue
-            val rest = text.substring(idx + label.length)
+            val rest = text.substring(idx + label.length).removePrefix(":")
             // Ranges run until the next section label or a sentence end
             // that isn't part of the range list.
             val cut = listOf(
@@ -124,6 +130,8 @@ fun animeFillerSlug(title: String): String {
     // AFL slug quirks verified live: stopwords sometimes dropped.
     when (title.trim().lowercase()) {
         "attack on titan" -> return "attack-titan"
+        "boruto: naruto next generations", "boruto" -> return "boruto"
+        "naruto shippuden", "naruto: shippuden" -> return "naruto-shippuden"
     }
     return title.lowercase()
         .replace("&", "and")
@@ -146,6 +154,8 @@ object FillerFetcher {
     private suspend fun fetchInternal(context: Context, item: MediaItem): FillerInfo? {
         val slug = animeFillerSlug(item.title)
         if (slug.isBlank()) return null
+        // Bundled snapshot for big anime: instant, offline, exact.
+        bundledFiller(slug)?.let { return it }
         val prefs = context.getSharedPreferences("trackit_filler", Context.MODE_PRIVATE)
         runCatching { prefs.getString(slug, null) }.getOrNull()?.let { raw ->
             val o = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
