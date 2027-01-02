@@ -1152,6 +1152,30 @@ object BoxOfficeFetcher {
             }
         }
 
+        // 1c) Alpha21 bundled TMDB box-office snapshot: instant,
+        // offline, exact for seed titles when live TMDB is down.
+        if (budget == null || gross == null) {
+            Seed.ensureLoaded(context)
+            Seed.boxOfficeFor(item.tmdb)?.let { (b, g) ->
+                if (budget == null && b > 0) {
+                    budget = MoneyFigure(
+                        formatMoney("USD", b.toDouble()), "USD", b.toDouble(),
+                    ); budgetSource = "TMDB"
+                }
+                if (gross == null && g > 0) {
+                    gross = MoneyFigure(
+                        formatMoney("USD", g.toDouble()), "USD", g.toDouble(),
+                    ); grossSource = "TMDB"
+                }
+                if (budget != null || gross != null) {
+                    anySourceResponded = true
+                    onPartial(BoxOffice(
+                        budget, gross, null, null, grossSource, budgetSource, null,
+                    ))
+                }
+            }
+        }
+
         // 2) Wikipedia infobox fallback for missing figures.
         val (entity, searchedTitle) = coroutineScope {
             val entityDeferred = async {

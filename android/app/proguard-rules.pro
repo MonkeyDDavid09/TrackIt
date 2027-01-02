@@ -20,3 +20,7 @@
 # Compose runtime snapshot/state internals.
 -keep class androidx.compose.runtime.** { *; }
 -dontwarn androidx.compose.**
+
+# Alpha21 Lottie: animation model classes parsed reflectively.
+-keep class com.airbnb.lottie.** { *; }
+-dontwarn com.airbnb.lottie.**

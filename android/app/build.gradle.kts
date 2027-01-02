@@ -22,8 +22,8 @@ android {
         applicationId = "io.github.monkeyddavid09.trackit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "2.0.0-alpha20"
+        versionCode = 23
+        versionName = "2.0.0-alpha21"
         vectorDrawables { useSupportLibrary = true }
     }
     signingConfigs {
@@ -56,6 +56,9 @@ android {
     }
     buildFeatures { compose = true; buildConfig = false }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+    // Alpha21 asset pack: seed posters/backdrops/splash are already
+    // compressed JPEG/WebP — store, don't deflate (faster install).
+    androidResources { noCompress += listOf("jpg", "webp") }
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -86,6 +89,8 @@ dependencies {
     ksp("androidx.room:room-compiler:2.8.5")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("androidx.documentfile:documentfile:1.1.0")
+    // Alpha21: Lottie empty-state/loading animations (bundled JSON).
+    implementation("com.airbnb.android:lottie-compose:6.7.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")

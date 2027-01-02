@@ -626,3 +626,173 @@ explorer + Doomsday + DC cases + comments/zero-comments, push, release.
    fallback, corrected slug cached, link-out = validated URL or site
    search only (never guessed content-not-found). Sample hit rate
    13/15 -> 15/15 on verified real slugs.
+
+## Alpha14 (Rohit device verdict on alpha13, 2027-01-02 14:10)
+1. REMOVE Simkl + other providers beside Trakt entirely (UI/settings/
+   sync code deleted; MDBList/WeTrakr rows gone). Trakt only.
+2. MOCTALE root causes: canonical meter string is comma-format
+   ("Perfection, 87%") in aria-label/RSC script — alpha13 regex
+   required comma-less visible text and stripped scripts/attributes,
+   destroying it; detached 0x0 WebView + third-party cookies off +
+   spoofed UA failed Cloudflare; search fallback plain-HTTP 403.
+   Fix: raw snippet parse, attached near-invisible WebView, 3rd-party
+   cookies, default UA, single-flight poll, in-WebView search,
+   year±1 slugs, cache v14, 1h negative.
+3. BOX OFFICE root causes: infobox &nbsp; broke scale parsing
+   ($1.71B -> $1.71); Sacnilk regex matched nav text; single-shot
+   429s. Fix: nbsp, anchored ₹Cr summary parse, retry, parallel
+   Sacnilk candidates, contact UA, cache v14.
+4. FILLER root cause: "Filler Episodes" matched inside "Mixed
+   Canon/Filler Episodes" — pure filler never parsed. Fix anchored
+   labels + bundled AFL snapshot (Naruto/Shippuden/One Piece/Black
+   Clover/Bleach/Boruto) + header % chip + next-episode warning.
+5. UNIVERSE redesign: poster timeline rails per phase, progress
+   ring, numbered posters, watched dim+check, current ringed,
+   upcoming muted, grid toggle.
+
+## Alpha15 (Rohit alpha14 check, Iron Man 2 screenshot 2027-01-02 14:58)
+Fillers GOOD, keep. Bugs: Moctale headline-only ("97% on Moctale,
+breakdown unavailable") on some items; no box office on Iron Man 2.
+Root causes: (1) Moctale extract() accepted JSON-LD single score on
+first poll and finished — breakdown never awaited; parser also
+required "x/y Votes" and headline-only result was positive-cached
+7 days. Fix: pendingSingle + keep polling ~18s, all script/aria
+occurrences extracted, votes-less breakdown accepted if cats sum
+~100, single-only cache ignored/refetched, cache v15.
+(2) Box office section rendered only when fetch fully completed
+incl. Sacnilk (4 candidates x retries, slowest source) — absent
+while loading/failed; empty note cached 6h. Fix: section always
+for movies with loading state, Wikipedia/Wikidata partial publish
+before Sacnilk, parallel Wikidata+Wikipedia search, Sacnilk 8s
+timeout, cache v15, no cache when no source responded.
+QA: 72 unit tests (Alpha15/14/13/12/11/Logic) pass; Iron Man 2
+infobox $170M/$623.9M fixture; release Latest, parent attaches APK.
+
+## Alpha16 (Rohit alpha15 check, Ramayana screenshot 2027-01-02 15:13)
+1. RAMAYANA box office "No data": Wikipedia article is
+   "Ramayana (2026 film)", Trakt title "Ramayana: Rise of a Legend"
+   — matcher required candidate start with full subtitled title.
+   Sacnilk slug Ramayana_Part_1_2026 unreachable + parse required
+   full title in page. Fix boxOfficeTitleVariants (subtitle-drop,
+   Part 1/One/I), wikipediaTitleMatches with year guard, Sacnilk
+   candidates take(8), variant title validation, cache v16.
+   Live figures: budget ₹2000–2191 cr, gross ₹1882–1954 cr
+   (Wikipedia), Sacnilk WW ₹1,957.43 cr / India net ₹1,102.29 cr.
+2. GHOST overlay: Moctale WebView alpha 0.02f rendered login page
+   translucent over detail. Alpha exactly 0, transparent bg,
+   non-clickable/focusable/a11y-hidden. Trailer WebView destroyed
+   on dismiss.
+3. MOCTALE hit rate: persistent warmed WebView session (one per
+   process, clearance reused, mutex-serialised), warmUp on detail
+   open, 6 slug variants + site search + second pass in same
+   session, positive cache 14d, negative 15min, "Loading meter…"
+   state. Direct fetch measured 0/20 titles (Cloudflare 403) —
+   WebView clearance is the limiter; slug sample verified via
+   search index (Drishyam/Maharaja/Dhurandhar/Iron Man 2/
+   Interstellar/Black Clover/One Piece first-variant slugs live).
+QA: 79 unit tests pass (Alpha16/15/14/13/12/11/Logic, JUnitCore
+direct). Release v2.0.0-alpha16 Latest, parent attaches APK.
+
+## Alpha17 (Rohit 2027-01-02 15:27: single public box-office source + real-time Sacnilk)
+1. TMDB PRIMARY: budget/revenue parsed from TMDB-derived meta
+   mirrors (Streamx meta, Cinemeta, tmdb.elfhosted.com) labelled
+   TMDB when present. Live check: none of the keyless mirrors
+   expose budget/revenue today (moviedb_id only), themoviedb.org
+   403, api needs key — parser ready, Wikipedia fallback,
+   Sacnilk India merge, Wikidata last. No invented figures.
+2. SACNILK LIVE section: India nett/gross, worldwide, overseas,
+   opening day, latest day + day count, day-wise recent table,
+   verdict if given, updated timestamp, est. marked. Summary +
+   table parse verified live Doomsday/Ramayana/King/Dhurandhar/
+   Drishyam. Sacnilk worldwide replaces gross only Indian-origin
+   (Hollywood page worldwide = India gross).
+3. Refresh: pull-to-refresh on detail + refresh icon bypass
+   cache; 3h cache running films (<120d), 24h old,
+   stale-while-revalidate.
+QA: 59 unit tests (Alpha17/16/15/14/13/Logic) pass incl Moctale
+regression in Alpha16. Release v2.0.0-alpha17 Latest, parent
+attaches APK.
+
+## Alpha18 (Rohit 2027-01-02 18:29-18:37: TMDB primary, don't break anything)
+1. TMDB API primary (embedded read token, optional own-token override in
+   Settings > Integrations): detail metadata/tagline/runtime/genres/
+   status/companies/countries/languages/keywords, posters w500/backdrop
+   original/logos, cast+crew photos/characters, seasons + episode
+   stills/runtimes/overviews, release dates by country, watch providers
+   IN merged with JustWatch, collection franchise fallback,
+   recommendations+similar (resolved to Trakt on tap), videos/trailers,
+   image galleries, external IDs. Box office budget/revenue from TMDB
+   first (labelled TMDB, 24h cache), Sacnilk live India merge stays,
+   Wikipedia only if TMDB zero. Live: Odyssey $250M/$1.81B, Doomsday
+   $400M/$1.68B, Ramayana $260M/$209M, Iron Man 2 $200M/$623.9M,
+   Drishyam, 12 Monkeys S3, Iron Man collection, IN providers.
+   TMDB failure -> existing Trakt/keyless sources, never blank detail.
+   Attribution "Data from TMDB" in detail facts + Support.
+2. Version text dynamic from installed package (footer stuck alpha12;
+   BuildConfig generation blocked by VM javac worker, PackageManager
+   versionName is the same truth).
+3. Library tab transition crossfade+clip+solid bg (slide ghost/overlap).
+4. Lists load on every sync + Lists tab triggers load; last-good kept.
+5. Pull-refresh spinner scoped to core sync, 25s timeout.
+QA: 87 unit tests pass (Alpha18/17/16/15/14/13/12/11/Logic JUnitCore).
+Regression: ratings/Moctale/comments/filler/universe/Sacnilk/stats/
+settings code paths untouched except fallbacks above.
+
+## Alpha19 (Rohit 2027-01-02 19:05: app breaking, taps late/no swipe)
+PERFORMANCE. Bottlenecks: (1) sync parsed 606 movies+141 shows+6103
+history+ratings+cached JSON on Main -> offMain(Default) parse, publish
+on Main; (2) Library AnimatedContent composed both tab pages per
+switch -> direct instant switch + horizontal swipe between sub-tabs;
+(3) main tab slide composed both screens 300ms -> tab fade 90ms,
+pushed slide 220ms; (4) poster decode 720x1080 for 60dp -> 360x540
+(wide backdrop 1080x608), crossfade 120ms; (5) sorts/inProgress/
+calendar recomputed every recomposition -> remember; (6) instantSync
+force-refresh every resume -> 90s throttle; (7) detail fan-out ~10
+parallel incl Moctale WebView+redundant keyless metadata -> stagger
+Moctale 700ms/franchise 900ms/metadata 1200ms+skip if TMDB landed;
+(8) OkHttp uncapped per client -> maxRequests 24/perHost 6;
+(9) poster backfill 400 + full-list copy repaint -> 120, no copy.
+QA: 89 unit tests pass (Alpha19..11+Logic JUnitCore). Release
+v2.0.0-alpha19 Latest, parent attaches APK.
+
+## Alpha20 (Rohit alpha19 check: not working smoothly still)
+PERFORMANCE round 2. (1) R8 minify+shrinkResources ON with keep
+rules (data/Room/Work/widget/Gson/Coil/Compose): material-icons-
+extended unused icons stripped, dex 5.3MB, APK 15.4MB -> 2.7MB.
+Size drop reported honestly; smoothness over heavy size.
+(2) @Stable/@Immutable models; lazy keys completed (tabs/buckets/
+skeleton) + contentType pools on Watching/Watched/history rows.
+(3) Starfield brush remembered, stars 150->90 (full-screen canvas
+redrew per recomposition); bottom pill shadow 24->8dp, bouncy
+spring -> 180ms tween. (4) Coil tuned: 25% memory, 256MB disk,
+ignore cache headers; Poster/CircleImage requests remembered.
+(5) Incremental sync: /sync/last_activities gates full refetch
+on refresh/resume/pull (unchanged + <6h = skip; changed/unknown
+= full as before, last-good never erased). (6) Startup: duplicate
+PrefsSanitizer removed, WorkScheduler deferred 3s past first frame.
+QA: 91 unit tests pass (Alpha20..11+Logic JUnitCore); apksigner
+same cert f672662c; vc22. Release v2.0.0-alpha20 Latest, parent
+attaches APK. Screenshot QA not captured (Robolectric VM wiring).
+
+## Alpha21 (Rohit 2027-01-02 19:52: "I want all of them" — smoothness + heavy)
+R8 minify/shrink + all alpha19/20 perf fixes KEPT; size refilled with
+working power, no padding: 17,069,355 B (~17.1 MB), vc23.
+Bundled asset pack (tools/make_alpha21_assets.py, snapshot 2027-01-02,
+refresh = re-run generator): TMDB rails (trending/popular/top-rated/
+now-playing/upcoming/Indian/anime, 12 rails, 309 unique titles) with
+280 local w342 posters (10.50 MiB) + 20 backdrops (1.17 MiB) +
+dominant-colour placeholders; Home seed rails (Popular/Indian/Anime/
+Top Rated/Now Playing/Coming Soon) + trending seed fallback, seed taps
+resolve to Trakt; offline search index 4,481 titles (instant results
+merged with Trakt search); TMDB box-office snapshot 100 movies
+(fallback after live TMDB, before Wikipedia); AnimeFillerList snapshot
+40 anime (after code-bundled 6, before live); fonts Inter 5 + Sora 3 +
+Noto Sans Devanagari 3 (OFL, 1.08 MiB, typography+LocalTextStyle);
+Lottie 6.7.1 + 4 authored animations (empty search/list, loading
+orbit, caught-up confetti) in EmptyState; poster-collage splash.
+Dex 2.52 MiB (R8, incl Lottie lib). Seed loads off-main, never blocks
+first frame; empty live trending no longer erases fallback.
+QA: 95 unit tests pass (Alpha21 new 4 + Alpha20..11/Logic JUnitCore,
+real-asset parsing); apksigner same cert f672662c; installs over
+alpha20. Release v2.0.0-alpha21 Latest, parent attaches APK.
+Screenshot QA not captured (Robolectric VM wiring, as alpha14-20).

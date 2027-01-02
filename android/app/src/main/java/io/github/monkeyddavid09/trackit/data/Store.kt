@@ -29,6 +29,13 @@ class Store(context: Context) {
         // Alpha20: PrefsSanitizer runs once in MainActivity.onCreate
         // before setContent; running it again here doubled startup
         // prefs IO. (Alpha10 repair still happens before any read.)
+        // Alpha21: load bundled seed pack off-main; Home/Search paint
+        // from it instantly/offline, live data replaces it. Never
+        // blocks first frame (alpha19/20 perf rules hold).
+        CoroutineScope(Dispatchers.Default).launch {
+            Seed.ensureLoaded(appContext)
+            withContext(Dispatchers.Main) { seedVersion++ }
+        }
         trakt.onAuthFailure = {
             // Refresh failed under the production app: prompt re-login,
             // keep every local list/setting/cache exactly as it is.
@@ -76,6 +83,13 @@ class Store(context: Context) {
     val lists = mutableStateListOf<TraktList>()
     val trendingMovies = mutableStateListOf<MediaItem>()
     val trendingShows = mutableStateListOf<MediaItem>()
+    /** Alpha21 bundled seed pack loaded (rails/search/filler/box-office). */
+    var seedVersion by mutableStateOf(0)
+    val seedRails: Map<String, List<MediaItem>>
+        get() { @Suppress("UNUSED_EXPRESSION") seedVersion; return Seed.rails }
+    fun seedRail(name: String): List<MediaItem> {
+        @Suppress("UNUSED_EXPRESSION") seedVersion; return Seed.rail(name)
+    }
 
     private val ratings = mutableMapOf<String, Int>()
     val ratingsCount: Int get() = ratings.size
@@ -644,8 +658,12 @@ class Store(context: Context) {
                         val o = it as? JsonObject ?: return@mapNotNull null
                         o.o("show")?.let { m -> parseMedia("show", m).apply { watchers = o.i("watchers") } }
                     } }
-                    trendingMovies.clear(); trendingMovies.addAll(tmParsed)
-                    trendingShows.clear(); trendingShows.addAll(tsParsed)
+                    if (tmParsed.isNotEmpty()) {
+                        trendingMovies.clear(); trendingMovies.addAll(tmParsed)
+                    }
+                    if (tsParsed.isNotEmpty()) {
+                        trendingShows.clear(); trendingShows.addAll(tsParsed)
+                    }
                 }
                 if (!loggedIn) { loading = false; loaded = true; return@launch }
 

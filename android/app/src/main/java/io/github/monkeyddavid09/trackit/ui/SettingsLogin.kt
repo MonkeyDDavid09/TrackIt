@@ -1067,6 +1067,16 @@ private fun SupportPage(store: Store) {
             )
         }
     }
+    // Alpha21 bundled asset pack credits (real offline data).
+    SettingTextRow(
+        "Offline pack",
+        "Bundled snapshot ${io.github.monkeyddavid09.trackit.data.Seed.snapshot}: " +
+            "TMDB trending/popular/Indian/anime rails with local posters, " +
+            "${io.github.monkeyddavid09.trackit.data.Seed.searchCount} title offline search index, " +
+            "box-office snapshot for ${io.github.monkeyddavid09.trackit.data.Seed.boxOfficeCount} movies, " +
+            "anime filler for ${io.github.monkeyddavid09.trackit.data.Seed.fillerShowCount} shows. " +
+            "Fonts Inter + Sora + Noto Sans Devanagari (OFL, licences in app assets).",
+    )
     SettingTextRow(
         "Data sources",
         "Data from TMDB (metadata, artwork, cast, seasons, providers, " +

@@ -53,6 +53,7 @@ import io.github.monkeyddavid09.trackit.data.parseMedia
 import io.github.monkeyddavid09.trackit.data.s
 import com.google.gson.JsonObject
 import kotlinx.coroutines.delay
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import java.net.URLEncoder
 
@@ -78,9 +79,27 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
         searching = false
     }
 
-    val trending = remember(store.trendingMovies.size, store.trendingShows.size) {
-        (store.trendingShows.take(5) + store.trendingMovies.take(5))
-            .sortedByDescending { it.votes }
+    // Alpha21: instant offline suggestions from the bundled search
+    // index while Trakt search runs (and when offline entirely).
+    @Suppress("UNUSED_EXPRESSION") store.seedVersion
+    val offlineResults = remember(query, store.seedVersion) {
+        if (query.trim().length >= 2)
+            io.github.monkeyddavid09.trackit.data.Seed.search(query)
+        else emptyList()
+    }
+    val scope = rememberCoroutineScope()
+    val openResolved: (MediaItem) -> Unit = { item ->
+        if (item.traktId < 0) scope.launch { onOpen(store.resolveTmdbItem(item)) }
+        else onOpen(item)
+    }
+    val trending = remember(
+        store.trendingMovies.size, store.trendingShows.size, store.seedVersion,
+    ) {
+        val live = store.trendingShows.take(5) + store.trendingMovies.take(5)
+        // Seed rails paint instantly/offline; live replaces them.
+        val seed = store.seedRail("trendingShows").take(5) +
+            store.seedRail("trendingMovies").take(5)
+        (live.ifEmpty { seed }).sortedByDescending { it.votes }
     }
 
     LazyColumn(
@@ -116,6 +135,15 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
             if (searching) {
                 item { Text("Searching...", color = C.Muted, modifier = Modifier.padding(16.dp)) }
             }
+            val shownTmdb = results.mapNotNull { it.tmdb }.toSet()
+            val offlineShown = offlineResults.filter { it.tmdb !in shownTmdb }
+            items(offlineShown, key = { "seed:" + it.key }) { item ->
+                MediaListRow(
+                    store, item,
+                    subtitle = listOfNotNull(item.year?.toString(), if (item.isShow) "Show" else "Movie")
+                        .joinToString(" • "),
+                ) { openResolved(item) }
+            }
             items(results, key = { it.key }) { item ->
                 MediaListRow(
                     store, item,
@@ -123,7 +151,7 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
                         .joinToString(" • "),
                 ) { onOpen(item) }
             }
-            if (!searching && results.isEmpty()) {
+            if (!searching && results.isEmpty() && offlineShown.isEmpty()) {
                 item { EmptyState("No results", "Try a different title.") }
             }
         } else {
@@ -140,7 +168,7 @@ fun SearchScreen(store: Store, onOpen: (MediaItem) -> Unit) {
             }
             itemsIndexed(trending, key = { _, it -> it.key }) { index, item ->
                 Row(
-                    Modifier.fillMaxWidth().clickable { onOpen(item) }
+                    Modifier.fillMaxWidth().clickable { openResolved(item) }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -189,6 +217,12 @@ fun PosterRail(
 ) {
     if (items.isEmpty()) return
     var expanded by remember(title) { mutableStateOf(true) }
+    val railScope = rememberCoroutineScope()
+    val openItem: (MediaItem) -> Unit = { item ->
+        // Alpha21 seed items resolve to Trakt on tap (tracking intact).
+        if (item.traktId < 0) railScope.launch { onOpen(store.resolveTmdbItem(item)) }
+        else onOpen(item)
+    }
     Column(Modifier.padding(top = 22.dp)) {
         if (title.isNotBlank()) Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -212,7 +246,7 @@ fun PosterRail(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(items, key = { it.key + ":" + (it.tmdb ?: it.title) }) { item ->
-                Column(Modifier.width(118.dp).clickable { onOpen(item) }) {
+                Column(Modifier.width(118.dp).clickable { openItem(item) }) {
                     PosterWithBadges(
                         item, width = 118, height = 177,
                         userRating = store.ratingOf(item), showCheck = item.watched,
@@ -248,7 +282,7 @@ fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit, 
                 Starfield(Modifier.fillMaxWidth().height(300.dp))
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     Spacer(Modifier.height(56.dp))
-                    Text("TrackIt", color = C.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text("TrackIt", color = C.Text, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, fontFamily = SoraFamily)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         store.profile?.let {
@@ -293,8 +327,16 @@ fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit, 
                 )
             }
         }
-        item { PosterRail(store, "Trending Shows", store.trendingShows, onOpen, onSeeAll = { onSeeAll("trendingShows", "Trending Shows") }) }
-        item { PosterRail(store, "Trending Movies", store.trendingMovies, onOpen, onSeeAll = { onSeeAll("trendingMovies", "Trending Movies") }) }
+        item { PosterRail(store, "Trending Shows", store.trendingShows.ifEmpty { store.seedRail("trendingShows") }, onOpen, onSeeAll = { onSeeAll("trendingShows", "Trending Shows") }) }
+        item { PosterRail(store, "Trending Movies", store.trendingMovies.ifEmpty { store.seedRail("trendingMovies") }, onOpen, onSeeAll = { onSeeAll("trendingMovies", "Trending Movies") }) }
+        // Alpha21 bundled rails: instant + offline, refreshed per release.
+        item { PosterRail(store, "Popular Movies", store.seedRail("popularMovies"), onOpen) }
+        item { PosterRail(store, "Indian Cinema", store.seedRail("indianMovies"), onOpen) }
+        item { PosterRail(store, "Anime", store.seedRail("anime"), onOpen) }
+        item { PosterRail(store, "Popular Shows", store.seedRail("popularShows"), onOpen) }
+        item { PosterRail(store, "Top Rated Movies", store.seedRail("topMovies"), onOpen) }
+        item { PosterRail(store, "Now Playing", store.seedRail("nowPlaying"), onOpen) }
+        item { PosterRail(store, "Coming Soon", store.seedRail("upcoming"), onOpen) }
         item { PosterRail(store, "Recently Watched", recent, onOpen, onSeeAll = { onSeeAll("recent", "Recently Watched") }) }
         item { PosterRail(store, "Your Watchlist", store.watchlistMovies + store.watchlistShows, onOpen, onSeeAll = { onSeeAll("watchlist", "Watchlist") }) }
     }

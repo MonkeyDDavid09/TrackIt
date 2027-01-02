@@ -174,7 +174,13 @@ fun shareTrackItApp(context: android.content.Context) {
 @Composable
 fun Poster(url: String?, modifier: Modifier = Modifier, radius: Int = 10, wide: Boolean = false) {
     val context = LocalContext.current
-    Box(modifier.clip(RoundedCornerShape(radius.dp)).background(C.Card2)) {
+    // Alpha21: seed posters carry a dominant colour — rich placeholder
+    // instead of flat grey while the image decodes.
+    val seedColor = url?.let { io.github.monkeyddavid09.trackit.data.Seed.posterColors[it] }
+        ?.let { hex -> runCatching {
+            Color(android.graphics.Color.parseColor(hex))
+        }.getOrNull() }
+    Box(modifier.clip(RoundedCornerShape(radius.dp)).background(seedColor ?: C.Card2)) {
         if (!url.isNullOrBlank()) {
             // Alpha20: request remembered per url — rebuilding it every
             // recomposition restarted Coil work while scrolling.
@@ -401,7 +407,7 @@ fun SectionTitle(
         modifier.then(if (onToggle != null) Modifier.clickable { onToggle() } else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Text(title, color = C.Text, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFamily = SoraFamily, maxLines = 1, softWrap = false)
         Spacer(Modifier.width(2.dp))
         SectionChevron(expanded)
     }

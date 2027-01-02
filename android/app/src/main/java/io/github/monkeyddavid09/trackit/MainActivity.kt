@@ -123,13 +123,21 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             MaterialTheme(
+                // Alpha21 premium type: Inter body / Sora display.
+                typography = io.github.monkeyddavid09.trackit.ui.TrackItTypography,
                 colorScheme = darkColorScheme(
                     primary = C.Accent, background = C.Bg,
                     surface = C.Card, onBackground = C.Text, onSurface = C.Text,
                 )
             ) {
                 Surface(Modifier.fillMaxSize(), color = C.Bg) {
-                    TrackItApp()
+                    // Every Text without an explicit family uses Inter.
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.material3.LocalTextStyle provides
+                            androidx.compose.ui.text.TextStyle(
+                                fontFamily = io.github.monkeyddavid09.trackit.ui.InterFamily,
+                            ),
+                    ) { TrackItApp() }
                 }
             }
         }

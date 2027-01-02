@@ -312,7 +312,30 @@ fun EmptyState(title: String, subtitle: String) {
         Modifier.fillMaxWidth().padding(40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.height(60.dp))
+        Spacer(Modifier.height(24.dp))
+        // Alpha21 Lottie empty states (bundled animations, authored
+        // for TrackIt): search radar / stacked cards / orbit loader.
+        val asset = when {
+            title.contains("Syncing", true) || title.contains("Loading", true) ->
+                "lottie/loading_orbit.json"
+            title.contains("Nothing in progress", true) ->
+                "lottie/success_confetti.json"
+            title.contains("result", true) || title.contains("search", true) ->
+                "lottie/empty_search.json"
+            else -> "lottie/empty_list.json"
+        }
+        val composition by com.airbnb.lottie.compose.rememberLottieComposition(
+            com.airbnb.lottie.compose.LottieCompositionSpec.Asset(asset),
+        )
+        val progress by com.airbnb.lottie.compose.animateLottieCompositionAsState(
+            composition,
+            iterations = com.airbnb.lottie.compose.LottieConstants.IterateForever,
+        )
+        com.airbnb.lottie.compose.LottieAnimation(
+            composition = composition, progress = { progress },
+            modifier = Modifier.size(150.dp),
+        )
+        Spacer(Modifier.height(8.dp))
         Text(title, color = C.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         Text(subtitle, color = C.Muted, fontSize = 13.sp)

@@ -167,6 +167,11 @@ object FillerFetcher {
         if (slug == "boruto-naruto-next-generations") {
             bundledFiller("boruto")?.let { return it }
         }
+        // Alpha21 bundled AnimeFillerList snapshot (40 anime in
+        // assets/seed/filler.json): instant + offline, live fetch
+        // still covers everything else.
+        Seed.ensureLoaded(context)
+        Seed.fillerFor(slug)?.let { return it }
         val prefs = context.getSharedPreferences("trackit_filler", Context.MODE_PRIVATE)
         runCatching { prefs.getString("$slug:v2", null) }.getOrNull()?.let { raw ->
             val o = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()

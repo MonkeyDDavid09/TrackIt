@@ -20,6 +20,7 @@ NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 
 # (group, artifact, version) roots: plugins + app deps + test deps
 ROOTS = [
+    ("com.airbnb.android", "lottie-compose", "6.7.1"),  # alpha21
     ("io.coil-kt", "coil-compose", "2.7.0"),
     ("io.coil-kt", "coil", "2.7.0"),
     ("com.squareup.okhttp3", "okhttp", "4.12.0"),
