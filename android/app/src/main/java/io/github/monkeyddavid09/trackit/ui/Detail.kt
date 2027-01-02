@@ -186,6 +186,9 @@ fun DetailScreen(
                 ratingsLoading = false
             }
         }
+        // Alpha16: warm the persistent Moctale session immediately
+        // on detail open so Cloudflare clearance starts early.
+        MoctaleFetcher.warmUp(context)
         safeLaunch(context, "detail") {
             if (moctale == null) {
                 moctale = MoctaleFetcher.fetch(context, item)
@@ -1358,6 +1361,16 @@ fun DetailScreen(
                             }
                         },
                         modifier = Modifier.fillMaxWidth().height(220.dp),
+                        // Alpha16: destroy on dismiss so no WebView
+                        // outlives the trailer dialog.
+                        onRelease = { wv ->
+                            runCatching {
+                                wv.stopLoading()
+                                (wv.parent as? android.view.ViewGroup)
+                                    ?.removeView(wv)
+                                wv.destroy()
+                            }
+                        },
                     )
                 } else {
                     Text("Trailer link can't play in-app.", color = C.Muted)
@@ -1671,7 +1684,7 @@ fun MoctaleMeterSection(
                 )
                 done -> Text("Open on Moctale ↗", color = C.Accent, fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold)
-                else -> Text("Loading…", color = C.Muted, fontSize = 12.sp)
+                else -> Text("Loading meter…", color = C.Muted, fontSize = 12.sp)
             }
         }
         Spacer(Modifier.height(12.dp))
