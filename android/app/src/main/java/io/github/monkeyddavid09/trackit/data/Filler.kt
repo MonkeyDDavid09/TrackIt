@@ -149,7 +149,7 @@ fun animeFillerSlug(title: String): String {
 
 object FillerFetcher {
     private const val CACHE_MS = 30L * 24 * 60 * 60 * 1000
-    private val http = OkHttpClient.Builder()
+    private val http = OkHttpClient.Builder().dispatcher(okhttp3.Dispatcher().apply { maxRequests = 24; maxRequestsPerHost = 6 })
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
@@ -287,7 +287,7 @@ object FillerFetcher {
 
     // Jikan hangs ~20s then empty-replies (live-verified); cap it
     // at 5s so it can never stall the filler section.
-    private val jikanHttp = OkHttpClient.Builder()
+    private val jikanHttp = OkHttpClient.Builder().dispatcher(okhttp3.Dispatcher().apply { maxRequests = 24; maxRequestsPerHost = 6 })
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
         .build()
