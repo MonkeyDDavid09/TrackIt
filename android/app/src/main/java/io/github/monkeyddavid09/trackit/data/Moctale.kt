@@ -297,7 +297,7 @@ fun moctaleTextMatches(text: String, item: MediaItem): Boolean {
 }
 
 object MoctaleFetcher {
-    private val http = OkHttpClient.Builder()
+    private val http = OkHttpClient.Builder().dispatcher(okhttp3.Dispatcher().apply { maxRequests = 24; maxRequestsPerHost = 6 })
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
