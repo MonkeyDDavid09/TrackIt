@@ -102,6 +102,13 @@ private object EnrichCache {
         return o
     }
 
+    /** Raw entry incl. expired (stale-while-revalidate, alpha17). */
+    fun readRaw(context: Context, file: String, key: String): JsonObject? {
+        val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
+        val raw = runCatching { prefs.getString(key, null) }.getOrNull() ?: return null
+        return runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
+    }
+
     fun write(context: Context, file: String, key: String, data: JsonObject, ttlMs: Long) {
         val o = JsonObject().apply {
             addProperty("ts", System.currentTimeMillis())
@@ -293,6 +300,7 @@ fun parseStreamxStreaming(root: JsonObject?, country: String): Availability? {
 object AvailabilityFetcher {
     private const val POSITIVE_MS = 24L * 60 * 60 * 1000
     private const val NEGATIVE_MS = 6L * 60 * 60 * 1000
+    private const val RUNNING_MS = 3L * 60 * 60 * 1000 // alpha17 running films
 
     private fun toJson(a: Availability): JsonObject = JsonObject().apply {
         addProperty("source", a.source)
@@ -481,13 +489,42 @@ data class BoxOffice(
     val gross: MoneyFigure? = null,       // worldwide
     val indiaNet: MoneyFigure? = null,
     val opening: MoneyFigure? = null,
-    val grossSource: String? = null,      // Wikipedia / Wikidata / Sacnilk
+    val grossSource: String? = null,      // TMDB / Wikipedia / Wikidata / Sacnilk
     val budgetSource: String? = null,
     val note: String? = null,             // honest empty state, never blank
+    val indiaGross: MoneyFigure? = null,
+    val overseas: MoneyFigure? = null,
+    val sacnilk: SacnilkLive? = null,     // alpha17 live Sacnilk section
 ) {
     val isEmpty get() = budget == null && gross == null &&
-        indiaNet == null && opening == null
+        indiaNet == null && opening == null && sacnilk == null
 }
+
+/** One Sacnilk day-wise row (India net/gross, all languages). */
+data class SacnilkDay(
+    val day: Int,
+    val dateLabel: String,          // "Fri 1 Jan"
+    val net: MoneyFigure?,
+    val gross: MoneyFigure?,
+    val estimated: Boolean = false, // Sacnilk marked it est.
+)
+
+/** Alpha17 live Sacnilk block: regularly-updated India figures. */
+data class SacnilkLive(
+    val indiaNet: MoneyFigure? = null,
+    val indiaGross: MoneyFigure? = null,
+    val worldwide: MoneyFigure? = null,
+    val overseas: MoneyFigure? = null,
+    val opening: MoneyFigure? = null,
+    val latestDay: Int? = null,
+    val latestNet: MoneyFigure? = null,
+    val dayCount: Int? = null,
+    val days: List<SacnilkDay> = emptyList(), // recent days, newest last
+    val verdict: String? = null,
+    val updatedLabel: String? = null,         // "2 Jan 2027, 3:03 PM IST"
+    val estimatedLatest: Boolean = false,
+    val url: String? = null,
+)
 
 private fun trimNum(v: Double): String {
     val s = String.format("%.2f", v)
@@ -759,9 +796,151 @@ fun wikipediaTitleMatches(candidate: String, item: MediaItem): Boolean {
     }
 }
 
+
+/**
+ * TMDB budget/revenue from a TMDB-derived meta payload (alpha17
+ * primary source). Live check 2027-01-02: Streamx meta, Cinemeta
+ * and tmdb.elfhosted.com meta expose moviedb_id but NO budget/
+ * revenue fields today, and themoviedb.org pages 403 / api needs
+ * a key — so this returns null until a mirror carries the fields,
+ * and Wikipedia/Sacnilk fill in. Never invented.
+ */
+fun parseTmdbMoney(meta: JsonObject?): Pair<MoneyFigure?, MoneyFigure?> {
+    if (meta == null) return null to null
+    fun figure(vararg keys: String): MoneyFigure? {
+        for (k in keys) {
+            val v = meta.d(k)
+            if (v >= 1000) return MoneyFigure(formatMoney("USD", v), "USD", v)
+        }
+        return null
+    }
+    return figure("budget", "budget_usd") to figure("revenue", "revenue_usd")
+}
+
+private fun sacnilkText(html: String): String = html
+    .replace(Regex("(?is)<script.*?</script>"), " ")
+    .replace(Regex("(?is)<style.*?</style>"), " ")
+    .replace(Regex("<[^>]+>"), " ")
+    .replace("&nbsp;", " ").replace("&amp;", "&")
+    .replace("&#039;", "'").replace("&middot;", "·")
+    .replace(Regex("\\s+"), " ")
+
+/** ₹ figure in Cr or L (lakh) -> MoneyFigure INR. */
+private fun sacnilkMoney(value: String?, unit: String?): MoneyFigure? {
+    val v = value?.replace(",", "")?.toDoubleOrNull() ?: return null
+    if (v <= 0) return null
+    val amount = v * if (unit?.startsWith("L", true) == true) 1e5 else 1e7
+    return MoneyFigure(formatMoney("INR", amount), "INR", amount)
+}
+
+/**
+ * Parse the live Sacnilk block (alpha17). Summary sentence shape
+ * verified live 2027-01-02 on Doomsday/Ramayana/King/Dhurandhar/
+ * Drishyam: "X's worldwide gross after N days is ₹A Cr : India
+ * gross ₹B Cr ( ₹C Cr net) and overseas ₹D Cr. Day N added ₹E
+ * net" + "Updated: <date> at <time> IST" + day-wise table rows
+ * "Day N <Www d MMM> · shows · occ% ₹net ₹gross".
+ */
+fun parseSacnilkLive(html: String?, item: MediaItem, url: String? = null): SacnilkLive? {
+    if (html.isNullOrBlank()) return null
+    val text = sacnilkText(html)
+    val normText = RatingsFetcher.normTitle(text)
+    val titleOk = boxOfficeTitleVariants(item.title).any { variant ->
+        val n = RatingsFetcher.normTitle(variant)
+        n.length >= 4 && normText.contains(n)
+    }
+    if (!titleOk) return null
+    // Year guard when the page/slug carries a year at all: a slug
+    // with a different year, or no year anywhere for an old title,
+    // must not silently accept another film's page. Pages for
+    // recent films always carry release/update years.
+    val slugYear = url?.let { Regex("_(\\d{4})_Box_Office").find(it) }
+        ?.groupValues?.get(1)?.toIntOrNull()
+    if (slugYear != null && item.year != null && slugYear != item.year) return null
+    if (item.year != null && slugYear == null &&
+        !text.contains(item.year.toString()) &&
+        (item.year ?: 0) >= 2020) return null
+
+    fun cr(pattern: String): MoneyFigure? {
+        val m = Regex(pattern, RegexOption.IGNORE_CASE).find(text) ?: return null
+        return sacnilkMoney(m.groupValues[1], m.groupValues.getOrNull(2))
+    }
+    val money = "₹\\s*([\\d,]+\\.?\\d*)\\s*(Cr|L)\\b"
+    val worldwide = cr("worldwide gross after \\d+ days is $money")
+    val indiaGross = cr("India gross $money")
+    val indiaNet = cr("\\(\\s*$money net\\)")
+    val overseas = cr("and overseas $money")
+    val dayCount = Regex("worldwide gross after (\\d+) days", RegexOption.IGNORE_CASE)
+        .find(text)?.groupValues?.get(1)?.toIntOrNull()
+    val latestMatch = Regex(
+        "Day (\\d+) added $money(\\s*net)?(\\s*\\(?est\\.?)?",
+        RegexOption.IGNORE_CASE,
+    ).find(text)
+    val latestDay = latestMatch?.groupValues?.get(1)?.toIntOrNull()
+    val latestNet = latestMatch?.let {
+        sacnilkMoney(it.groupValues[2], it.groupValues[3])
+    }
+    val estimatedLatest = latestMatch?.groupValues?.getOrNull(5)
+        ?.contains("est", true) == true
+    val updated = Regex(
+        "Updated:\\s*([A-Za-z]+ \\d{1,2}, \\d{4} at [\\d:]+ [AP]M IST)",
+    ).find(text)?.groupValues?.get(1)
+    val verdict = Regex(
+        "(?i)verdict\\s*[:\\-]\\s*([A-Za-z][A-Za-z &\\-]{2,40}?)(?=\\s*(?:\\.|\\||Budget|Box office|$))",
+    ).find(text)?.groupValues?.get(1)?.trim()
+        ?.takeIf { it.length in 3..40 }
+
+    // Day-wise rows from the FIRST (all-languages) table only:
+    // stop at its "Total · N days" row so per-language tables
+    // that follow never pollute the list.
+    val tableStart = text.indexOf("Day-wise collection", ignoreCase = true)
+    val tableText = if (tableStart >= 0) {
+        val rest = text.substring(tableStart)
+        val totalIdx = rest.indexOf("Total ·", ignoreCase = true)
+        if (totalIdx > 0) rest.substring(0, totalIdx) else rest.take(20000)
+    } else ""
+    val rowRe = Regex(
+        "Day (\\d+) ((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \\d{1,2} [A-Za-z]{3})" +
+            "[^₹]{0,60}?$money\\s*$money",
+    )
+    val daysByNumber = linkedMapOf<Int, SacnilkDay>()
+    for (m in rowRe.findAll(tableText)) {
+        val day = m.groupValues[1].toIntOrNull() ?: continue
+        if (day in daysByNumber) continue
+        daysByNumber[day] = SacnilkDay(
+            day = day,
+            dateLabel = m.groupValues[2],
+            net = sacnilkMoney(m.groupValues[3], m.groupValues[4]),
+            gross = sacnilkMoney(m.groupValues[5], m.groupValues[6]),
+            estimated = tableText.substring(
+                m.range.first, minOf(m.range.last + 12, tableText.length),
+            ).contains("est", true),
+        )
+    }
+    val days = daysByNumber.values.sortedBy { it.day }
+    val opening = days.firstOrNull { it.day == 1 }?.net
+    if (worldwide == null && indiaNet == null && days.isEmpty()) return null
+    return SacnilkLive(
+        indiaNet = indiaNet,
+        indiaGross = indiaGross,
+        worldwide = worldwide,
+        overseas = overseas,
+        opening = opening,
+        latestDay = latestDay ?: days.lastOrNull()?.day,
+        latestNet = latestNet ?: days.lastOrNull()?.net,
+        dayCount = dayCount ?: days.lastOrNull()?.day,
+        days = days.takeLast(14),
+        verdict = verdict,
+        updatedLabel = updated,
+        estimatedLatest = estimatedLatest,
+        url = url,
+    )
+}
+
 object BoxOfficeFetcher {
     private const val CACHE_MS = 24L * 60 * 60 * 1000
     private const val NEGATIVE_MS = 6L * 60 * 60 * 1000
+    private const val RUNNING_MS = 3L * 60 * 60 * 1000 // alpha17 running films
 
     private fun moneyJson(m: MoneyFigure?): JsonObject? = m?.let {
         JsonObject().apply {
@@ -784,6 +963,35 @@ object BoxOfficeFetcher {
         b.grossSource?.let { addProperty("grossSource", it) }
         b.budgetSource?.let { addProperty("budgetSource", it) }
         b.note?.let { addProperty("note", it) }
+        moneyJson(b.indiaGross)?.let { add("indiaGross", it) }
+        moneyJson(b.overseas)?.let { add("overseas", it) }
+        b.sacnilk?.let { live ->
+            add("sacnilk", JsonObject().apply {
+                moneyJson(live.indiaNet)?.let { add("indiaNet", it) }
+                moneyJson(live.indiaGross)?.let { add("indiaGross", it) }
+                moneyJson(live.worldwide)?.let { add("worldwide", it) }
+                moneyJson(live.overseas)?.let { add("overseas", it) }
+                moneyJson(live.opening)?.let { add("opening", it) }
+                live.latestDay?.let { addProperty("latestDay", it) }
+                moneyJson(live.latestNet)?.let { add("latestNet", it) }
+                live.dayCount?.let { addProperty("dayCount", it) }
+                live.verdict?.let { addProperty("verdict", it) }
+                live.updatedLabel?.let { addProperty("updatedLabel", it) }
+                addProperty("estimatedLatest", live.estimatedLatest)
+                live.url?.let { addProperty("url", it) }
+                add("days", JsonArray().apply {
+                    live.days.forEach { d ->
+                        add(JsonObject().apply {
+                            addProperty("day", d.day)
+                            addProperty("dateLabel", d.dateLabel)
+                            moneyJson(d.net)?.let { add("net", it) }
+                            moneyJson(d.gross)?.let { add("gross", it) }
+                            addProperty("estimated", d.estimated)
+                        })
+                    }
+                })
+            })
+        }
     }
 
     private fun fromJson(o: JsonObject): BoxOffice = BoxOffice(
@@ -794,58 +1002,159 @@ object BoxOfficeFetcher {
         grossSource = o.s("grossSource"),
         budgetSource = o.s("budgetSource"),
         note = o.s("note"),
+        indiaGross = moneyFrom(o.o("indiaGross")),
+        overseas = moneyFrom(o.o("overseas")),
+        sacnilk = o.o("sacnilk")?.let { live ->
+            SacnilkLive(
+                indiaNet = moneyFrom(live.o("indiaNet")),
+                indiaGross = moneyFrom(live.o("indiaGross")),
+                worldwide = moneyFrom(live.o("worldwide")),
+                overseas = moneyFrom(live.o("overseas")),
+                opening = moneyFrom(live.o("opening")),
+                latestDay = live.i("latestDay").takeIf { it > 0 },
+                latestNet = moneyFrom(live.o("latestNet")),
+                dayCount = live.i("dayCount").takeIf { it > 0 },
+                days = live.arr("days").mapNotNull { el ->
+                    val d = el as? JsonObject ?: return@mapNotNull null
+                    SacnilkDay(
+                        day = d.i("day"),
+                        dateLabel = d.s("dateLabel") ?: "",
+                        net = moneyFrom(d.o("net")),
+                        gross = moneyFrom(d.o("gross")),
+                        estimated = d.b("estimated"),
+                    )
+                },
+                verdict = live.s("verdict"),
+                updatedLabel = live.s("updatedLabel"),
+                estimatedLatest = live.b("estimatedLatest"),
+                url = live.s("url"),
+            )
+        },
     )
 
+    /**
+     * Alpha17: TMDB primary (budget/revenue via TMDB-derived meta
+     * mirrors when they carry the fields), Wikipedia infobox
+     * fallback, Sacnilk live India figures merged, Wikidata last.
+     * Cache: 3h for running films, 24h otherwise,
+     * stale-while-revalidate (stale paints via onPartial, fresh
+     * replaces), pull-to-refresh passes forceRefresh.
+     */
     suspend fun fetch(
         context: Context, item: MediaItem,
+        forceRefresh: Boolean = false,
         onPartial: (BoxOffice) -> Unit = {},
     ): BoxOffice? =
         guardedSection(context, "box-office") {
-            fetchInternal(context, item, onPartial)
+            fetchInternal(context, item, forceRefresh, onPartial)
         }
+
+    private fun cacheKey(item: MediaItem): String {
+        val imdb = item.imdb?.takeIf { it.startsWith("tt") }
+        return "movie:v17:" + (imdb ?: "${item.title}:${item.year}")
+    }
+
+    /** Running film = released within ~120 days (Sacnilk updates
+     *  daily); older titles change rarely. */
+    private fun cacheTtlMs(item: MediaItem, result: BoxOffice): Long {
+        if (result.isEmpty) return NEGATIVE_MS
+        val released = item.released?.take(10)
+        val recent = released?.let {
+            runCatching {
+                java.time.LocalDate.parse(it)
+                    .isAfter(java.time.LocalDate.now().minusDays(120))
+            }.getOrDefault(false)
+        } ?: false
+        return if (recent) RUNNING_MS else CACHE_MS
+    }
 
     private suspend fun fetchInternal(
         context: Context, item: MediaItem,
+        forceRefresh: Boolean = false,
         onPartial: (BoxOffice) -> Unit = {},
     ): BoxOffice? {
         if (item.isShow) return null // movies only; section hides for shows
         val imdb = item.imdb?.takeIf { it.startsWith("tt") }
-        // v16 key busts alpha15 caches (Ramayana empty-note stuck) (empty/note-only results
-        // stuck while sources were failing; Iron Man 2 showed nothing)
-        // were fetched before figures existed and stayed hidden).
-        val key = "movie:v16:" + (imdb ?: "${item.title}:${item.year}")
-        EnrichCache.read(context, "trackit_boxoffice", key)?.o("data")?.let {
-            return fromJson(it)
+        val key = cacheKey(item)
+        if (!forceRefresh) {
+            val raw = EnrichCache.readRaw(context, "trackit_boxoffice", key)
+            val cached = raw?.o("data")?.let { fromJson(it) }
+            if (cached != null && raw != null) {
+                val age = System.currentTimeMillis() - raw.l("ts")
+                val ttl = raw.l("ttl").takeIf { it > 0 } ?: CACHE_MS
+                if (age <= ttl) return cached
+                // Stale-while-revalidate: paint stale now, refresh below.
+                onPartial(cached)
+            }
         }
         var anySourceResponded = false
+        var budget: MoneyFigure? = null
+        var gross: MoneyFigure? = null
+        var budgetSource: String? = null
+        var grossSource: String? = null
+
+        // 1) TMDB primary via keyless TMDB-derived mirrors.
+        if (imdb != null || item.tmdb != null) {
+            val metas = coroutineScope {
+                val jobs = mutableListOf<kotlinx.coroutines.Deferred<JsonObject?>>()
+                if (imdb != null) {
+                    jobs += async {
+                        httpJson("https://api.streamx.qzz.io/meta/movie/$imdb").o("meta")
+                    }
+                    jobs += async {
+                        httpJson("https://v3-cinemeta.strem.io/meta/movie/$imdb.json").o("meta")
+                    }
+                }
+                item.tmdb?.let { tmdbId ->
+                    jobs += async {
+                        httpJson("https://tmdb.elfhosted.com/meta/movie/tmdb:$tmdbId.json").o("meta")
+                    }
+                }
+                jobs.map { it.await() }
+            }
+            if (metas.any { it != null }) anySourceResponded = true
+            for (meta in metas) {
+                // Validate identity before trusting figures.
+                val metaImdb = meta.s("imdb_id") ?: meta.s("id")
+                if (imdb != null && metaImdb != null &&
+                    metaImdb.startsWith("tt") && metaImdb != imdb) continue
+                val (b, g) = parseTmdbMoney(meta)
+                if (budget == null && b != null) { budget = b; budgetSource = "TMDB" }
+                if (gross == null && g != null) { gross = g; grossSource = "TMDB" }
+            }
+            if (budget != null || gross != null) {
+                onPartial(BoxOffice(
+                    budget, gross, null, null, grossSource, budgetSource, null,
+                ))
+            }
+        }
+
+        // 2) Wikipedia infobox fallback for missing figures.
         val (entity, searchedTitle) = coroutineScope {
             val entityDeferred = async {
                 val qid = imdb?.let { wikidataQidForImdb(it) }
                 qid?.let { wikidataEntities(listOf(it))[it] }
             }
-            val titleDeferred = async { wikipediaTitleFor(item) }
+            val titleDeferred = async {
+                if (budget == null || gross == null) wikipediaTitleFor(item) else null
+            }
             entityDeferred.await() to titleDeferred.await()
         }
         if (entity != null) anySourceResponded = true
-        var budget: MoneyFigure? = null
-        var gross: MoneyFigure? = null
-        var budgetSource: String? = null
-        var grossSource: String? = null
-        // Wikipedia infobox primary. Title from Wikidata sitelink,
-        // else Wikipedia search by title+year (Ramayana variants:
-        // "Ramayana: Part 1" / "Ramayana (2026 film)").
-        val wikiTitle = entity.o("sitelinks").o("enwiki").s("title")
-            ?.takeIf { it.isNotBlank() } ?: searchedTitle
-        if (!wikiTitle.isNullOrBlank()) {
-            val url = "https://en.wikipedia.org/w/api.php?action=parse" +
-                "&page=${enc(wikiTitle)}&prop=wikitext&section=0&format=json"
-            val wikitext = httpJson(url).o("parse").o("wikitext").s("*")
-            if (!wikitext.isNullOrBlank()) anySourceResponded = true
-            val (b, g) = parseInfobox(wikitext)
-            if (b != null) { budget = b; budgetSource = "Wikipedia" }
-            if (g != null) { gross = g; grossSource = "Wikipedia" }
+        if (budget == null || gross == null) {
+            val wikiTitle = entity.o("sitelinks").o("enwiki").s("title")
+                ?.takeIf { it.isNotBlank() } ?: searchedTitle
+            if (!wikiTitle.isNullOrBlank()) {
+                val url = "https://en.wikipedia.org/w/api.php?action=parse" +
+                    "&page=${enc(wikiTitle)}&prop=wikitext&section=0&format=json"
+                val wikitext = httpJson(url).o("parse").o("wikitext").s("*")
+                if (!wikitext.isNullOrBlank()) anySourceResponded = true
+                val (b, g) = parseInfobox(wikitext)
+                if (budget == null && b != null) { budget = b; budgetSource = "Wikipedia" }
+                if (gross == null && g != null) { gross = g; grossSource = "Wikipedia" }
+            }
         }
-        // Wikidata fallback for whichever figure is missing.
+        // 4) Wikidata last for whichever figure is still missing.
         if (budget == null) {
             parseWikidataMoney(entity, "P2130")?.let {
                 budget = it; budgetSource = "Wikidata"
@@ -856,41 +1165,48 @@ object BoxOfficeFetcher {
                 gross = it; grossSource = "Wikidata"
             }
         }
-        // Sacnilk for India figures on ANY released movie (Doomsday is
-        // a US film but Sacnilk tracks its India net). Sacnilk's
-        // "worldwide" for Hollywood titles is India gross only, so it
-        // may replace worldwide only for Indian-origin films.
-        val indianOrigin = item.country?.lowercase() == "in" ||
-            gross?.currency == "INR" || budget?.currency == "INR" ||
-            entity.claims("P495").any { it.claimEntityId() == "Q668" }
-        var indiaNet: MoneyFigure? = null
-        var opening: MoneyFigure? = null
-        // Alpha15: publish Wikipedia/Wikidata figures NOW. Alpha14
-        // rendered no section at all until Sacnilk (slowest source,
-        // 4 candidates x retries on Jio) also finished — on device
-        // that read as "no box office data" (Iron Man 2).
         if (budget != null || gross != null) {
             onPartial(BoxOffice(
                 budget, gross, null, null, grossSource, budgetSource, null,
             ))
         }
-        // Alpha14: candidates in parallel (sequential 30s timeouts
-        // stacked past the user's patience on Jio data).
+
+        // 3) Sacnilk live: India nett/gross, worldwide, overseas,
+        // opening, latest day, day-wise table. Slug variants in
+        // parallel; first validated live parse wins (richest days).
+        val indianOrigin = item.country?.lowercase() == "in" ||
+            gross?.currency == "INR" || budget?.currency == "INR" ||
+            entity.claims("P495").any { it.claimEntityId() == "Q668" }
         val sacnilkResults = coroutineScope {
             sacnilkCandidates(item).take(8).map { candidate ->
-                async { parseSacnilk(httpText(candidate, browserUa = true, timeoutSec = 8), item) }
+                async {
+                    val html = httpText(candidate, browserUa = true, timeoutSec = 8)
+                    parseSacnilkLive(html, item, candidate)
+                        ?: parseSacnilk(html, item)?.let { old ->
+                            SacnilkLive(
+                                indiaNet = old.indiaNet,
+                                worldwide = old.worldwide,
+                                opening = old.opening,
+                                url = candidate,
+                            )
+                        }
+                }
             }.map { it.await() }
         }
-        if (sacnilkResults.any { it != null }) anySourceResponded = true
-        for (figures in sacnilkResults) {
-            if (figures != null) {
-                if (indianOrigin && figures.worldwide != null) {
-                    gross = figures.worldwide; grossSource = "Sacnilk"
-                }
-                if (indiaNet == null) indiaNet = figures.indiaNet
-                if (opening == null) opening = figures.opening
-                if (indiaNet != null && opening != null) break
-            }
+        val sacnilk = sacnilkResults.filterNotNull()
+            .maxByOrNull { it.days.size * 10 + (it.dayCount ?: 0) }
+        if (sacnilk != null) anySourceResponded = true
+        var indiaNet = sacnilk?.indiaNet
+        var opening = sacnilk?.opening
+        val indiaGross = sacnilk?.indiaGross
+        val overseas = sacnilk?.overseas
+        // Sacnilk "worldwide" for Hollywood titles is India gross
+        // only (Doomsday), so it replaces worldwide only for
+        // Indian-origin films or when nothing else exists AND the
+        // page carries overseas (true worldwide split).
+        if (sacnilk?.worldwide != null &&
+            (indianOrigin || (gross == null && overseas != null))) {
+            gross = sacnilk.worldwide; grossSource = "Sacnilk"
         }
         val upcoming = isUpcoming(item)
         val note = when {
@@ -902,17 +1218,14 @@ object BoxOfficeFetcher {
         }
         val result = BoxOffice(
             budget, gross, indiaNet, opening, grossSource, budgetSource, note,
+            indiaGross = indiaGross, overseas = overseas, sacnilk = sacnilk,
         )
-        // Alpha15: an empty result when NO source even responded
-        // (network/429) is not cached — next open retries instead
-        // of showing the note for 6 hours.
         if (!result.isEmpty || anySourceResponded) {
             EnrichCache.write(
                 context, "trackit_boxoffice", key, toJson(result),
-                if (result.isEmpty) NEGATIVE_MS else CACHE_MS,
+                cacheTtlMs(item, result),
             )
         }
-        // Never hide the section silently for a movie.
         return result
     }
 
