@@ -598,7 +598,7 @@ private fun OverTimeCard(
             Spacer(Modifier.height(10.dp))
             // Tappable bucket labels drill to that bucket's titles.
             LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(buckets) { (key, v) ->
+                items(buckets, key = { it.first.toString() }) { (key, v) ->
                     val label = when (period) {
                         2 -> key.format(DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH))
                         1, 3 -> key.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))
