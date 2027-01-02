@@ -70,7 +70,7 @@ class Alpha14Test {
     fun sacnilkSummaryAnchoredNotNav() {
         val html = "<html><body>Opening Weekend Collections India net " +
             "collection. Top 10 Indian Movies 100 Cr Club " +
-            "Avengers: Doomsday's worldwide gross after 16 days is " +
+            "Avengers: Doomsday (2026) worldwide gross after 16 days is " +
             "₹600.01 Cr : India gross ₹600.01 Cr ( ₹502.95 Cr net). " +
             "Day 16 added ₹5.05 Cr net</body></html>"
         val figures = parseSacnilk(html, movie("Avengers: Doomsday", 2026))
