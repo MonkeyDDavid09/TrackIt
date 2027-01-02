@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -225,14 +227,19 @@ fun TrackItApp() {
             AnimatedContent(
                 targetState = screen,
                 transitionSpec = {
-                    // Clean full slide, no crossfade ghost-overlap;
-                    // reverse direction when popping (back gesture).
-                    if (popping) {
-                        slideInHorizontally(tween(300)) { -it } togetherWith
-                            slideOutHorizontally(tween(300)) { it }
+                    // Alpha19: tab-to-tab instant (both screens composing
+                    // during slide made taps feel dead); pushed screens
+                    // slide 220ms.
+                    val topLevel = setOf(Screen.Home, Screen.Library,
+                        Screen.Search, Screen.Profile, Screen.Lists)
+                    if (initialState in topLevel && targetState in topLevel) {
+                        fadeIn(tween(90)) togetherWith fadeOut(tween(60))
+                    } else if (popping) {
+                        slideInHorizontally(tween(220)) { -it } togetherWith
+                            slideOutHorizontally(tween(220)) { it }
                     } else {
-                        slideInHorizontally(tween(300)) { it } togetherWith
-                            slideOutHorizontally(tween(300)) { -it }
+                        slideInHorizontally(tween(220)) { it } togetherWith
+                            slideOutHorizontally(tween(220)) { -it }
                     }
                 },
                 label = "screen",
