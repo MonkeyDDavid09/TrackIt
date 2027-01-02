@@ -35,7 +35,7 @@ object TraktConfig {
     // PKCE/device-code with no client secret anywhere in the app, so
     // anyone in Rohit's circle can download TrackIt and sign in with
     // their own Trakt account.
-    const val CLIENT_ID = "y9mwbpcg0b3u1x5a2h1p7y7n8m6i8z8t"
+    const val CLIENT_ID = "y9mwbpcHOLWGIlfAvGkI1ew42xYcPTeFDALDOSZPztM"
     const val BASE = "https://api.trakt.tv"
 }
 
