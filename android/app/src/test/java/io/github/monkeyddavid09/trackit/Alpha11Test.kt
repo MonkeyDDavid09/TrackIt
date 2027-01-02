@@ -208,7 +208,7 @@ class Alpha11Test {
         assertTrue(candidates[0].contains("Aakasamlo_Oka_Tara_2026"))
         assertTrue(candidates[1].contains("Aakasamlo_Oka_Tara_Box_Office"))
         val html = """
-            <html><head><title>Aakasamlo Oka Tara Box Office</title></head>
+            <html><head><title>Aakasamlo Oka Tara 2026 Box Office</title></head>
             <body><div>Worldwide Collection ₹80.45 Cr</div>
             <div>India Net Collection ₹52.83 Cr</div>
             <div>Opening Day Collection ₹6.10 Cr</div></body></html>
