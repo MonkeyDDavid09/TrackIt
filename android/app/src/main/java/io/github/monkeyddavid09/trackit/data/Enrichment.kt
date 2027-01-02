@@ -35,33 +35,45 @@ import java.util.concurrent.TimeUnit
  */
 
 private val enrichHttp = OkHttpClient.Builder()
-    .connectTimeout(12, TimeUnit.SECONDS)
-    .readTimeout(20, TimeUnit.SECONDS)
+    .connectTimeout(15, TimeUnit.SECONDS)
+    .readTimeout(30, TimeUnit.SECONDS)
     .build()
 
-private const val UA = "TrackIt/2.0.0-alpha11 (Android)"
+private const val UA = "TrackIt/2.0 (Android; https://github.com/MonkeyDDavid09/TrackIt)"
 
 private suspend fun httpText(
     url: String, postJson: String? = null, browserUa: Boolean = false,
 ): String? = withContext(Dispatchers.IO) {
-    runCatching {
-        val b = Request.Builder().url(url)
-            .header(
-                "User-Agent",
-                if (browserUa) {
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-                        "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
-                } else UA,
-            )
-            .header("Accept", "application/json,text/html;q=0.9,*/*;q=0.8")
-            .header("Accept-Language", "en-IN,en;q=0.9")
-        if (postJson != null) {
-            b.post(postJson.toRequestBody("application/json".toMediaType()))
-        }
-        enrichHttp.newCall(b.build()).execute().use { resp ->
-            if (!resp.isSuccessful) null else resp.body?.string()?.takeIf { it.isNotBlank() }
-        }
-    }.getOrNull()
+    // Alpha14: retry 429/5xx (Wikimedia rate-limits bursts; alpha13
+    // single-shot fetches silently returned null -> "no box office").
+    var result: String? = null
+    for (attempt in 0..2) {
+        if (attempt > 0) Thread.sleep(800L * attempt)
+        val outcome = runCatching {
+            val b = Request.Builder().url(url)
+                .header(
+                    "User-Agent",
+                    if (browserUa) {
+                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                            "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+                    } else UA,
+                )
+                .header("Accept", "application/json,text/html;q=0.9,*/*;q=0.8")
+                .header("Accept-Language", "en-IN,en;q=0.9")
+            if (postJson != null) {
+                b.post(postJson.toRequestBody("application/json".toMediaType()))
+            }
+            enrichHttp.newCall(b.build()).execute().use { resp ->
+                resp.code to if (resp.isSuccessful) {
+                    resp.body?.string()?.takeIf { it.isNotBlank() }
+                } else null
+            }
+        }.getOrNull()
+        if (outcome?.second != null) { result = outcome.second; break }
+        val code = outcome?.first ?: 0
+        if (code != 429 && code !in 500..599 && code != 0) break
+    }
+    result
 }
 
 private suspend fun httpJson(url: String, postJson: String? = null): JsonObject? =
@@ -508,6 +520,7 @@ private fun scaleOf(word: String?): Double = when (word?.lowercase()) {
 fun parseInfoboxMoney(raw: String?): MoneyFigure? {
     if (raw.isNullOrBlank()) return null
     var text = raw
+        .replace("&nbsp;", " ").replace("\u00A0", " ")
         .replace(Regex("<ref[^>]*/>"), " ")
         .replace(Regex("<ref.*?</ref>", RegexOption.DOT_MATCHES_ALL), " ")
         .replace(Regex("\\{\\{(?:efn|note|small|nowrap)[^}]*}}"), " ")
@@ -646,7 +659,9 @@ data class SacnilkFigures(
     val opening: MoneyFigure? = null,
 )
 
-/** Parse Sacnilk summary figures from page HTML; title must validate. */
+/** Parse Sacnilk summary figures. Alpha14: anchored to the real
+ *  summary sentences with mandatory ₹ + Cr — alpha13 matched nav
+ *  menu text ("India net collection. Top 10") and invented ₹10 cr. */
 fun parseSacnilk(html: String?, item: MediaItem): SacnilkFigures? {
     if (html.isNullOrBlank()) return null
     val text = html
@@ -655,28 +670,22 @@ fun parseSacnilk(html: String?, item: MediaItem): SacnilkFigures? {
         .replace(Regex("<[^>]+>"), " ")
         .replace("&nbsp;", " ").replace("&amp;", "&")
         .replace(Regex("\\s+"), " ")
-    // Validate this page is really about this title.
     val normText = RatingsFetcher.normTitle(text)
     if (!normText.contains(RatingsFetcher.normTitle(item.title))) return null
-    fun figure(vararg labels: String): MoneyFigure? {
-        for (label in labels) {
-            val re = Regex(
-                "(?i)$label[^₹\\d]{0,60}₹?\\s*([\\d][\\d,]*\\.?\\d*)\\s*(crores?|cr|lakhs?)?",
-            )
-            val m = re.find(text) ?: continue
-            val v = m.groupValues[1].replace(",", "").toDoubleOrNull() ?: continue
-            if (v <= 0) continue
-            val scale = scaleOf(m.groupValues[2].takeIf { it.isNotBlank() })
-                .let { if (it == 1.0) 1e7 else it } // Sacnilk figures are in cr
-            val amount = v * scale
-            return MoneyFigure(formatMoney("INR", amount), "INR", amount)
-        }
-        return null
+    fun cr(pattern: String): MoneyFigure? {
+        val m = Regex(pattern, RegexOption.IGNORE_CASE).find(text) ?: return null
+        val v = m.groupValues[1].replace(",", "").toDoubleOrNull() ?: return null
+        if (v <= 0) return null
+        val amount = v * 1e7
+        return MoneyFigure(formatMoney("INR", amount), "INR", amount)
     }
     val figures = SacnilkFigures(
-        worldwide = figure("worldwide collection", "worldwide gross", "worldwide"),
-        indiaNet = figure("india net collection", "india net", "india collection"),
-        opening = figure("opening day collection", "opening day", "day 1 collection"),
+        worldwide = cr("worldwide (?:gross|collection)[^₹]{0,80}₹\\s*([\\d,]+\\.?\\d*)\\s*Cr")
+            ?: cr("₹\\s*([\\d,]+\\.?\\d*)\\s*Cr[^.]{0,40}worldwide"),
+        indiaNet = cr("\\(\\s*₹\\s*([\\d,]+\\.?\\d*)\\s*Cr net\\)")
+            ?: cr("india net[^₹]{0,60}₹\\s*([\\d,]+\\.?\\d*)\\s*Cr"),
+        opening = cr("opening day[^₹]{0,60}₹\\s*([\\d,]+\\.?\\d*)\\s*Cr")
+            ?: cr("day 1[^₹]{0,40}₹\\s*([\\d,]+\\.?\\d*)\\s*Cr"),
     )
     return figures.takeIf {
         it.worldwide != null || it.indiaNet != null || it.opening != null
@@ -728,7 +737,7 @@ object BoxOfficeFetcher {
         val imdb = item.imdb?.takeIf { it.startsWith("tt") }
         // v13 key busts alpha11/12 negative caches (Doomsday/Ramayana
         // were fetched before figures existed and stayed hidden).
-        val key = "movie:v13:" + (imdb ?: "${item.title}:${item.year}")
+        val key = "movie:v14:" + (imdb ?: "${item.title}:${item.year}")
         EnrichCache.read(context, "trackit_boxoffice", key)?.o("data")?.let {
             return fromJson(it)
         }
@@ -773,15 +782,21 @@ object BoxOfficeFetcher {
             entity.claims("P495").any { it.claimEntityId() == "Q668" }
         var indiaNet: MoneyFigure? = null
         var opening: MoneyFigure? = null
-        for (candidate in sacnilkCandidates(item)) {
-            val figures = parseSacnilk(httpText(candidate, browserUa = true), item)
+        // Alpha14: candidates in parallel (sequential 30s timeouts
+        // stacked past the user's patience on Jio data).
+        val sacnilkResults = coroutineScope {
+            sacnilkCandidates(item).take(4).map { candidate ->
+                async { parseSacnilk(httpText(candidate, browserUa = true), item) }
+            }.map { it.await() }
+        }
+        for (figures in sacnilkResults) {
             if (figures != null) {
                 if (indianOrigin && figures.worldwide != null) {
                     gross = figures.worldwide; grossSource = "Sacnilk"
                 }
-                indiaNet = figures.indiaNet
-                opening = figures.opening
-                if (indiaNet != null) break
+                if (indiaNet == null) indiaNet = figures.indiaNet
+                if (opening == null) opening = figures.opening
+                if (indiaNet != null && opening != null) break
             }
         }
         val upcoming = isUpcoming(item)
