@@ -176,15 +176,16 @@ fun Poster(url: String?, modifier: Modifier = Modifier, radius: Int = 10, wide: 
     val context = LocalContext.current
     Box(modifier.clip(RoundedCornerShape(radius.dp)).background(C.Card2)) {
         if (!url.isNullOrBlank()) {
-            AsyncImage(
-                // Right-sized decode (posters/backdrops never need full res
-                // on a phone) + memory cache for instant repaints.
-                // Alpha19: was 720x1080 decode for 60dp posters — huge
-                // bitmap churn while scrolling. Right-size by use.
-                model = ImageRequest.Builder(context).data(url)
+            // Alpha20: request remembered per url — rebuilding it every
+            // recomposition restarted Coil work while scrolling.
+            val request = remember(url, wide) {
+                ImageRequest.Builder(context).data(url)
                     .size(if (wide) 1080 else 360, if (wide) 608 else 540)
                     .crossfade(120)
-                    .memoryCacheKey(url).diskCacheKey(url).build(),
+                    .memoryCacheKey(url).diskCacheKey(url).build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -207,10 +208,13 @@ fun CircleImage(url: String?, modifier: Modifier = Modifier) {
             )
         }
         if (!url.isNullOrBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context).data(url)
+            val request = remember(url) {
+                ImageRequest.Builder(context).data(url)
                     .size(192, 192).crossfade(120)
-                    .memoryCacheKey(url).diskCacheKey(url).build(),
+                    .memoryCacheKey(url).diskCacheKey(url).build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -320,19 +324,17 @@ fun Starfield(modifier: Modifier = Modifier) {
     }
     val stars = remember {
         val rnd = Random(42)
-        List(150) { Triple(rnd.nextFloat(), rnd.nextFloat(), rnd.nextFloat()) }
+        List(90) { Triple(rnd.nextFloat(), rnd.nextFloat(), rnd.nextFloat()) }
     }
-    Box(
-        modifier.background(
-            // Long navy-to-black fade over the full screen: no abrupt band edge.
-            Brush.verticalGradient(
-                0f to C.NavyTop,
-                0.28f to C.NavyMid,
-                0.55f to C.Bg,
-                1f to C.Bg,
-            )
+    // Alpha20: gradient brush remembered + canvas draw cached — the
+    // full-screen starfield redrew 150 stars on every parent
+    // recomposition (every sync state change) behind opaque content.
+    val brush = remember(C.NavyTop, C.NavyMid, C.Bg) {
+        Brush.verticalGradient(
+            0f to C.NavyTop, 0.28f to C.NavyMid, 0.55f to C.Bg, 1f to C.Bg,
         )
-    ) {
+    }
+    Box(modifier.background(brush)) {
         Canvas(Modifier.fillMaxSize()) {
             stars.forEach { (x, y, s) ->
                 val cx = x * size.width
@@ -463,7 +465,7 @@ fun SubTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        items(tabs.size) { i ->
+        items(tabs.size, key = { tabs[it] }) { i ->
             val label = tabs[i]
             Column(
                 Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max)
