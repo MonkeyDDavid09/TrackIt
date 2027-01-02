@@ -46,7 +46,7 @@ class Alpha11ManifestTest {
 
     @Test
     fun productionTraktClientAndFreshDefaults() {
-        assertEquals("y9mwbpcg0b3u1x5a2h1p7y7n8m6i8z8t", TraktConfig.CLIENT_ID)
+        assertEquals("y9mwbpcHOLWGIlfAvGkI1ew42xYcPTeFDALDOSZPztM", TraktConfig.CLIENT_ID)
         val app = RuntimeEnvironment.getApplication()
         app.getSharedPreferences("trackit_prefs", android.content.Context.MODE_PRIVATE)
             .edit().clear().commit()
