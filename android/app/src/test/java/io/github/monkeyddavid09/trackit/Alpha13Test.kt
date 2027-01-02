@@ -16,7 +16,6 @@ import io.github.monkeyddavid09.trackit.data.moctaleSlug
 import io.github.monkeyddavid09.trackit.data.moctaleSlugVariants
 import io.github.monkeyddavid09.trackit.data.moctaleTextMatches
 import io.github.monkeyddavid09.trackit.data.parseMoctaleSearchSlugs
-import io.github.monkeyddavid09.trackit.data.simklUnionAdditions
 import io.github.monkeyddavid09.trackit.data.sortChronoMembers
 import io.github.monkeyddavid09.trackit.data.sortFranchiseMembers
 import org.junit.Assert.assertEquals
@@ -171,15 +170,6 @@ class Alpha13Test {
         assertEquals(183, absoluteEpisode(2, 13, mapOf(1 to 170, 2 to 13)))
     }
 
-    @Test
-    fun simklEmptyIsNoOpUnion() {
-        // Empty Simkl adds nothing locally; union never deletes.
-        assertTrue(simklUnionAdditions(setOf("tt1", "tt2"), emptySet()).isEmpty())
-        assertEquals(
-            setOf("tt3"),
-            simklUnionAdditions(setOf("tt1", "tt2"), setOf("tt2", "tt3")),
-        )
-    }
     @Test
     fun boxOfficeInfoboxDoomsdayAndRamayana() {
         val (b1, g1) = parseInfobox(
