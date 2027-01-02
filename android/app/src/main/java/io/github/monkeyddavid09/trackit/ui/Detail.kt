@@ -169,6 +169,9 @@ fun DetailScreen(
         mutableStateOf(seededAvailability != null)
     }
     var boxOffice by remember(initial.key) { mutableStateOf(seededBoxOffice) }
+    var boxOfficeDone by remember(initial.key) {
+        mutableStateOf(seededBoxOffice != null)
+    }
     var franchise by remember(initial.key) { mutableStateOf(seededFranchise) }
     var filler by remember(initial.key) { mutableStateOf(seededFiller) }
     val detailScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -196,8 +199,13 @@ fun DetailScreen(
             availabilityDone = true
         }
         safeLaunch(context, "detail") {
-            if (boxOffice == null && !item.isShow) {
-                boxOffice = BoxOfficeFetcher.fetch(context, item)
+            if (!item.isShow && !boxOfficeDone) {
+                // Partial figures paint as soon as Wikipedia/Wikidata
+                // land; Sacnilk India figures merge in after.
+                boxOffice = BoxOfficeFetcher.fetch(context, item) { partial ->
+                    if (boxOffice == null) boxOffice = partial
+                } ?: boxOffice
+                boxOfficeDone = true
             }
         }
         safeLaunch(context, "detail") {
@@ -1189,8 +1197,10 @@ fun DetailScreen(
         }
                 }
                 "Box office" -> {
-        if (!item.isShow && boxOffice != null) {
-            item { BoxOfficeSection(boxOffice!!) }
+        // Movies always get the section: loading state first, then
+        // figures or an honest note — never silently absent.
+        if (!item.isShow) {
+            item { BoxOfficeSection(boxOffice, boxOfficeDone) }
         }
                 }
                 "Franchise" -> {
@@ -1839,7 +1849,7 @@ fun WhereToWatchSection(
 /** Box office (alpha11, movies only): budget + worldwide + India net /
  *  opening where known, currency kept, source labelled per figure. */
 @Composable
-fun BoxOfficeSection(boxOffice: BoxOffice) {
+fun BoxOfficeSection(boxOffice: BoxOffice?, done: Boolean = true) {
     Spacer(Modifier.height(26.dp))
     SectionTitle("Box office", modifier = Modifier.padding(horizontal = 16.dp))
     Spacer(Modifier.height(14.dp))
@@ -1848,19 +1858,27 @@ fun BoxOfficeSection(boxOffice: BoxOffice) {
             .clip(RoundedCornerShape(18.dp)).background(C.cardGlass)
             .padding(horizontal = 18.dp, vertical = 6.dp),
     ) {
-        boxOffice.budget?.let {
-            BoxOfficeRow("Budget", it.display, boxOffice.budgetSource)
+        if (boxOffice == null) {
+            Text(
+                if (done) "No budget or box office data yet"
+                else "Loading box office…",
+                color = C.Muted, fontSize = 13.sp,
+                modifier = Modifier.padding(vertical = 13.dp),
+            )
         }
-        boxOffice.gross?.let {
-            BoxOfficeRow("Box office (worldwide)", it.display, boxOffice.grossSource)
+        boxOffice?.budget?.let {
+            BoxOfficeRow("Budget", it.display, boxOffice?.budgetSource)
         }
-        boxOffice.indiaNet?.let {
+        boxOffice?.gross?.let {
+            BoxOfficeRow("Box office (worldwide)", it.display, boxOffice?.grossSource)
+        }
+        boxOffice?.indiaNet?.let {
             BoxOfficeRow("India net", it.display, "Sacnilk")
         }
-        boxOffice.opening?.let {
+        boxOffice?.opening?.let {
             BoxOfficeRow("Opening day (India)", it.display, "Sacnilk")
         }
-        boxOffice.note?.let { note ->
+        boxOffice?.note?.let { note ->
             Text(
                 note, color = C.Muted, fontSize = 13.sp,
                 modifier = Modifier.padding(vertical = 13.dp),
