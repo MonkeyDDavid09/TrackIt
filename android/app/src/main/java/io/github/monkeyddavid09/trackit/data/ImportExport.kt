@@ -6,7 +6,7 @@ import com.google.gson.JsonParser
 /**
  * Import/export in real interchange formats (alpha9 settings parity).
  * Parsers are pure functions (unit-tested): Letterboxd CSV, IMDb CSV,
- * TV Time / Simkl / Trakt / TrackIt JSON, and a generic CSV/JSON fallback
+ * TV Time / Trakt / TrackIt JSON, and a generic CSV/JSON fallback
  * for "any file". Export: Letterboxd CSV, spreadsheet CSV, backup JSON.
  */
 data class ImportEntry(
@@ -186,12 +186,12 @@ object ImportExport {
                 walkArray(o.arr("ratings"), null, false)
                 walkArray(o.arr("watchlist"), null, true)
                 // TV Time export: {shows:[{name,...}], movies:[...]} covered
-                // above; Simkl backup: {movies:[{movie:{...}}], tv:[...]}
+                // above; Generic backup: {movies:[{movie:{...}}], tv:[...]}
                 walkArray(o.arr("tv"), "show", false)
                 walkArray(o.arr("anime"), "show", false)
                 val label = when {
                     isTrackIt -> "TrackIt backup JSON"
-                    o.has("tv") || o.has("anime") -> "Simkl JSON"
+                    o.has("tv") || o.has("anime") -> "JSON backup"
                     else -> "Trakt / TV Time JSON"
                 }
                 return label to entries.distinctBy { "${it.type}:${it.title.lowercase()}:${it.year}" }
