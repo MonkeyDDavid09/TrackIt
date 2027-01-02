@@ -113,7 +113,7 @@ abstract class TrackItDb : RoomDatabase() {
 data class ApiResult(val code: Int, val body: JsonElement?, val headers: Map<String, String>)
 
 class TraktClient(private val secure: SecureStore) {
-    private val http = OkHttpClient.Builder()
+    private val http = OkHttpClient.Builder().dispatcher(okhttp3.Dispatcher().apply { maxRequests = 24; maxRequestsPerHost = 6 })
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(40, TimeUnit.SECONDS)
         .build()
