@@ -1,46 +1,54 @@
 # TrackIt
 
-A small movie and TV tracker that runs in the browser. Mark episodes, keep a watchlist, rate titles and see what comes out next. No account is needed, and your data stays on your device.
+A personal movie and TV tracker for Android. Track what you've watched,
+what you're watching, and what comes out next — with your library synced
+to [Trakt](https://trakt.tv).
+
+TrackIt uses Trakt but is not endorsed or certified by Trakt.
 
 ## Features
 
-- **Shows and anime:** follow a show and see your next episode and progress.
-- **Episode tracking:** mark one episode, a whole season, or clear a season again.
-- **Movies:** a watchlist and a watched list, with a 1–10 rating.
-- **Discover:** search the built-in catalog and add titles to your library. You can also add your own titles.
-- **Calendar:** upcoming episodes and releases for your library in the next 30 days, 60 days or 6 months.
-- **Stats:** episodes and movies watched, time watched, top genres and your rating breakdown.
-- **Offline:** works as an installed web app. Data is saved in the browser.
-- **Backup:** export and import your library as a JSON file.
+- **Trakt sync:** sign in with your Trakt account (device-code login) and
+  your watched movies and episodes, watchlist, ratings, favourites, lists,
+  dropped shows and watch history sync both ways. Marking an episode,
+  rating a title or editing your watchlist in TrackIt updates Trakt.
+- **In Progress:** shows you're mid-way through, with your next episode,
+  progress and one-tap mark-watched. Dropped and caught-up shows stay out.
+- **Library:** Movies / Shows / Lists with Watching, Watchlist, Watched,
+  Calendar and Dropped tabs, sorting and filtering.
+- **Calendar:** upcoming episodes and releases for your library.
+- **Detail pages:** posters, backdrop, synopsis, cast and crew, seasons and
+  episodes with watched marks, trailers, recommendations — plus ratings
+  from Trakt, IMDb, Rotten Tomatoes, Metacritic, Letterboxd and AniList,
+  the Moctale Meter, where-to-watch availability in India (free, stream,
+  rent, buy), box office, and franchise / cinematic-universe watch order.
+  No API keys to enter.
+- **Profile and statistics:** your totals, ratings histogram, watch history,
+  and detailed statistics with all-time / yearly / monthly / weekly views
+  and filters.
+- **Search and trending**, home-screen Up Next widget, notifications for
+  upcoming episodes and releases.
+- **Customisation:** themes (light, dark, AMOLED, system), accent colours,
+  Liquid Glass, reordering of tabs, sections and ratings, default tab and
+  category, status badges, and more.
+- **Import and export:** import from Letterboxd, IMDb, TV Time, Simkl or a
+  TrackIt backup; export Letterboxd CSV, a spreadsheet, or a full backup.
+  Local-folder backups, automatic or manual.
+- **Privacy:** tokens stored encrypted on your device, no ads, no analytics,
+  no data sold or shared. See the
+  [privacy policy](https://monkeyddavid09.github.io/TrackIt/privacy.html).
 
 ## Get it
 
-- **Android APK:** download `TrackIt-v1.0.0.apk` from the
-  [latest release](https://github.com/MonkeyDDavid09/TrackIt/releases/latest).
-  Fully offline, no permissions. Source is in [`android/`](android/).
-- **Web app:** https://monkeyddavid09.github.io/TrackIt/ — installable as a PWA.
-
-## Run it
-
-Open `index.html` in a browser. That is enough.
-
-To try it as an app with offline support, serve the folder over HTTP from a local server, for example:
-
-```
-python3 -m http.server 8080
-```
-
-Then open `http://localhost:8080` in a browser.
-
-## Publish with GitHub Pages
-
-1. Open the repository settings on GitHub.
-2. Go to **Pages**.
-3. Set the source to **Deploy from a branch**, branch `main`, folder `/ (root)`.
-4. Save. The app will be at `https://<user>.github.io/TrackIt/`.
+- **Android APK:** download the latest `TrackIt-v*.apk` from the
+  [releases page](https://github.com/MonkeyDDavid09/TrackIt/releases/latest).
+  Source is in [`android/`](android/).
+- **Web version:** https://monkeyddavid09.github.io/TrackIt/ — the original
+  offline web tracker, still available.
+- **Privacy policy:** https://monkeyddavid09.github.io/TrackIt/privacy.html
 
 ## Notes
 
-- The catalog in `data.js` is a small sample for demo. Episode dates are one week apart from each season start.
-- There is no sync service (Trakt, Simkl and so on) in this version. Progress is local only.
-- TrackIt is an independent project. It is not connected to Cinopsys or any other tracker app.
+- TrackIt is an independent project. It is not connected to Cinopsys or any
+  other tracker app.
+- TrackIt uses Trakt but is not endorsed or certified by Trakt.
