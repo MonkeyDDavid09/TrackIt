@@ -104,6 +104,23 @@ class MainActivity : ComponentActivity() {
         // Alpha10: repair poisoned alpha9 prefs before anything reads them.
         io.github.monkeyddavid09.trackit.data.PrefsSanitizer.sanitize(this)
         super.onCreate(savedInstanceState)
+        // Alpha20 Coil tuning: bigger memory cache for poster-heavy
+        // scrolling, 256 MB disk so library posters survive restarts,
+        // ignore cache headers (poster URLs are immutable).
+        coil.Coil.setImageLoader(
+            coil.ImageLoader.Builder(this)
+                .memoryCache {
+                    coil.memory.MemoryCache.Builder(this)
+                        .maxSizePercent(0.25).build()
+                }
+                .diskCache {
+                    coil.disk.DiskCache.Builder()
+                        .directory(cacheDir.resolve("coil"))
+                        .maxSizeBytes(256L * 1024 * 1024).build()
+                }
+                .respectCacheHeaders(false)
+                .build()
+        )
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -141,6 +158,8 @@ fun TrackItApp() {
         store.notifWatchlist, store.notifAvailability,
         store.autoBackup, store.backupFreq,
     ) {
+        // Alpha20: workers are not first-frame work — defer past startup.
+        kotlinx.coroutines.delay(3_000)
         io.github.monkeyddavid09.trackit.data.WorkScheduler.scheduleNotifications(
             context,
             store.notifEpisodes || store.notifMovies || store.notifOnHold ||
@@ -361,7 +380,7 @@ fun BottomPill(
     val selected = tabs.indexOf(current).coerceAtLeast(0)
     Box(
         modifier.fillMaxWidth().height(68.dp)
-            .shadow(24.dp, RoundedCornerShape(999.dp))
+            .shadow(8.dp, RoundedCornerShape(999.dp))
             .clip(RoundedCornerShape(999.dp))
             .background(C.cardGlass.copy(alpha = if (C.glass) 0.62f else 0.94f))
             .padding(horizontal = 8.dp, vertical = 8.dp)
@@ -371,10 +390,9 @@ fun BottomPill(
             val slot = maxWidth / 4
             val offsetX by animateDpAsState(
                 targetValue = slot * selected,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
+                // Alpha20: bouncy spring kept pill animating ~1s per tab
+                // tap; short tween settles fast, same slide feel.
+                animationSpec = tween(180),
                 label = "pill",
             )
             Box(
