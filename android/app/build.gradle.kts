@@ -22,8 +22,8 @@ android {
         applicationId = "io.github.monkeyddavid09.trackit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "2.0.0-alpha17"
+        versionCode = 20
+        versionName = "2.0.0-alpha18"
         vectorDrawables { useSupportLibrary = true }
     }
     signingConfigs {
@@ -93,6 +93,7 @@ dependencies {
 // loopback TCP in this VM (same workaround as GMtrack).
 tasks.withType<org.gradle.api.tasks.compile.JavaCompile>().configureEach {
     options.isFork = false
+    options.isIncremental = false
 }
 
 ksp {
