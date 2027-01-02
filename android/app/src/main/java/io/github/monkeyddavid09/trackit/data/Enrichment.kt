@@ -1,0 +1,969 @@
+package io.github.monkeyddavid09.trackit.data
+
+import android.content.Context
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/**
+ * Alpha11 detail enrichment — availability, box office, franchise.
+ * All keyless (no API key for Rohit), fetched async in parallel after
+ * the detail page has already painted, cached per source. Routes
+ * verified live 2027-01-02 (see SPEC Alpha11 research notes):
+ *  - JustWatch GraphQL apis.justwatch.com/graphql (graphql.* is dead),
+ *    country from the region setting (default IN). Streamx streaming
+ *    endpoint only as fallback when JustWatch has no match.
+ *  - Box office: Wikipedia infobox primary (QID via Wikidata
+ *    haswbstatement:P345), Wikidata P2142/P2130 fallback, Sacnilk for
+ *    Indian-origin titles (preferred worldwide figure, labelled).
+ *  - Franchise: Wikidata P179/P527+P1545, reverse haswbstatement
+ *    search for universe members, P155/P156 chain fallback. No SPARQL
+ *    (429s). Watch order = release order, labelled as such.
+ * Nothing is invented: unknown values hide, currencies are never
+ * stripped, every figure carries its source label.
+ */
+
+private val enrichHttp = OkHttpClient.Builder()
+    .connectTimeout(12, TimeUnit.SECONDS)
+    .readTimeout(20, TimeUnit.SECONDS)
+    .build()
+
+private const val UA = "TrackIt/2.0.0-alpha11 (Android)"
+
+private suspend fun httpText(
+    url: String, postJson: String? = null, browserUa: Boolean = false,
+): String? = withContext(Dispatchers.IO) {
+    runCatching {
+        val b = Request.Builder().url(url)
+            .header(
+                "User-Agent",
+                if (browserUa) {
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                        "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+                } else UA,
+            )
+            .header("Accept", "application/json,text/html;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "en-IN,en;q=0.9")
+        if (postJson != null) {
+            b.post(postJson.toRequestBody("application/json".toMediaType()))
+        }
+        enrichHttp.newCall(b.build()).execute().use { resp ->
+            if (!resp.isSuccessful) null else resp.body?.string()?.takeIf { it.isNotBlank() }
+        }
+    }.getOrNull()
+}
+
+private suspend fun httpJson(url: String, postJson: String? = null): JsonObject? =
+    httpText(url, postJson)?.let {
+        runCatching { JsonParser.parseString(it).takeIf { e -> e.isJsonObject }?.asJsonObject }
+            .getOrNull()
+    }
+
+private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+
+/** Small JSON-in-SharedPreferences cache with per-entry TTL. */
+private object EnrichCache {
+    fun read(context: Context, file: String, key: String): JsonObject? {
+        val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
+        val raw = runCatching { prefs.getString(key, null) }.getOrNull() ?: return null
+        val o = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull()
+            ?: return null
+        val ttl = o.l("ttl")
+        if (ttl > 0 && System.currentTimeMillis() - o.l("ts") > ttl) return null
+        return o
+    }
+
+    fun write(context: Context, file: String, key: String, data: JsonObject, ttlMs: Long) {
+        val o = JsonObject().apply {
+            addProperty("ts", System.currentTimeMillis())
+            addProperty("ttl", ttlMs)
+            add("data", data)
+        }
+        context.getSharedPreferences(file, Context.MODE_PRIVATE)
+            .edit().putString(key, o.toString()).apply()
+    }
+}
+
+// ---------------------------------------------------------------------
+// Availability (Where to watch)
+// ---------------------------------------------------------------------
+
+data class ProviderOffer(
+    val provider: String,
+    val logoUrl: String? = null,
+    val price: String? = null,       // e.g. "₹129" — only when source gives one
+    val quality: String? = null,     // HD / 4K / SD when known
+    val url: String? = null,
+    val monetization: String = "",   // FLATRATE/ADS/RENT/BUY/CINEMA/FREE
+)
+
+data class OfferGroup(val label: String, val offers: List<ProviderOffer>)
+
+data class Availability(
+    val groups: List<OfferGroup> = emptyList(),
+    val source: String = "JustWatch",
+    val country: String = "IN",
+) {
+    val isEmpty get() = groups.all { it.offers.isEmpty() }
+}
+
+fun regionCountryCode(region: String): String = when (region) {
+    "United States" -> "US"
+    "United Kingdom" -> "GB"
+    "Canada" -> "CA"
+    "Australia" -> "AU"
+    "UAE" -> "AE"
+    "Singapore" -> "SG"
+    else -> "IN" // India + default
+}
+
+private fun qualityRank(q: String?): Int = when (q?.uppercase()?.replace("_", "")) {
+    "4K", "UHD" -> 3
+    "HD" -> 2
+    "SD" -> 1
+    else -> 0
+}
+
+private fun qualityLabel(q: String?): String? = when (q?.uppercase()?.replace("_", "")) {
+    "4K", "UHD" -> "4K"
+    "HD" -> "HD"
+    "SD" -> "SD"
+    else -> null
+}
+
+/**
+ * Dedupe + group raw offers. Same package+monetization collapses:
+ * subscription/free/cinema keep the best quality; rent/buy keep the
+ * cheapest and (when different) the HD offer, each labelled, because
+ * prices differ by quality.
+ */
+fun groupOffers(raw: List<ProviderOffer>): List<OfferGroup> {
+    val byKey = raw.groupBy { it.provider.lowercase() to it.monetization }
+    val kept = mutableListOf<ProviderOffer>()
+    for ((_, offers) in byKey) {
+        val type = offers.first().monetization
+        if (type == "RENT" || type == "BUY") {
+            val priced = offers.filter { it.price != null }
+            if (priced.isEmpty()) {
+                kept += offers.maxByOrNull { qualityRank(it.quality) }!!
+            } else {
+                val cheapest = priced.minByOrNull {
+                    it.price!!.filter { c -> c.isDigit() || c == '.' }.toDoubleOrNull()
+                        ?: Double.MAX_VALUE
+                }!!
+                kept += cheapest
+                val hd = priced.firstOrNull {
+                    qualityLabel(it.quality) == "HD" && it.price != cheapest.price
+                }
+                if (hd != null) kept += hd
+            }
+        } else {
+            kept += offers.maxByOrNull { qualityRank(it.quality) }!!
+        }
+    }
+    fun group(label: String, types: Set<String>) =
+        OfferGroup(label, kept.filter { it.monetization in types }
+            .sortedWith(compareBy({ it.provider.lowercase() }, { it.price ?: "" })))
+    return listOf(
+        group("Free", setOf("ADS", "FREE")),
+        group("Stream", setOf("FLATRATE")),
+        group("Rent", setOf("RENT")),
+        group("Buy", setOf("BUY")),
+        group("In cinemas", setOf("CINEMA")),
+    ).filter { it.offers.isNotEmpty() }
+}
+
+/** Parse a JustWatch GraphQL response; exact type+year+title match only. */
+fun parseJustWatch(root: JsonObject?, item: MediaItem, country: String): Availability? {
+    val edges = root.o("data").o("popularTitles").arr("edges")
+    val wantType = if (item.isShow) "SHOW" else "MOVIE"
+    val node = edges.mapNotNull { (it as? JsonObject).o("node") }.firstOrNull { n ->
+        if (n.s("objectType") != wantType) return@firstOrNull false
+        val content = n.o("content")
+        val year = content.i("originalReleaseYear").takeIf { it > 0 }
+        if (item.year != null && year != null && year != item.year) return@firstOrNull false
+        val title = content.s("title") ?: return@firstOrNull false
+        RatingsFetcher.normTitle(title) == RatingsFetcher.normTitle(item.title)
+    } ?: return null
+    val fullPath = node.o("content").s("fullPath")
+    val jwUrl = fullPath?.let { "https://www.justwatch.com$it" }
+    val offers = node.arr("offers").mapNotNull { el ->
+        val o = el as? JsonObject ?: return@mapNotNull null
+        val pkg = o.o("package") ?: return@mapNotNull null
+        val name = pkg.s("clearName") ?: pkg.s("shortName") ?: return@mapNotNull null
+        val icon = pkg.s("icon")?.replace("{format}", "webp")
+        val logo = icon?.let {
+            if (it.startsWith("http")) it else "https://images.justwatch.com$it"
+        }
+        ProviderOffer(
+            provider = name,
+            logoUrl = logo,
+            price = o.s("retailPrice")?.takeIf { it.isNotBlank() },
+            quality = qualityLabel(o.s("presentationType")),
+            url = o.s("deeplinkURL")?.takeIf { it.isNotBlank() }
+                ?: o.s("standardWebURL")?.takeIf { it.isNotBlank() }
+                ?: jwUrl,
+            monetization = o.s("monetizationType")?.uppercase() ?: "",
+        )
+    }.filter { it.monetization.isNotBlank() }
+    return Availability(groups = groupOffers(offers), source = "JustWatch", country = country)
+}
+
+/** Tolerant Streamx streaming fallback (no prices/logos expected). */
+fun parseStreamxStreaming(root: JsonObject?, country: String): Availability? {
+    if (root == null) return null
+    val offers = mutableListOf<ProviderOffer>()
+    fun typeOf(s: String?): String = when (s?.lowercase()) {
+        "flatrate", "stream", "subscription" -> "FLATRATE"
+        "free", "ads" -> "FREE"
+        "rent" -> "RENT"
+        "buy" -> "BUY"
+        "cinema" -> "CINEMA"
+        else -> ""
+    }
+    fun addOffer(el: JsonElement, defaultType: String) {
+        when {
+            el.isJsonPrimitive -> {
+                val name = runCatching { el.asString }.getOrNull()
+                if (!name.isNullOrBlank() && defaultType.isNotBlank()) {
+                    offers += ProviderOffer(name, monetization = defaultType)
+                }
+            }
+            el.isJsonObject -> {
+                val o = el.asJsonObject
+                val name = o.s("provider") ?: o.s("name") ?: o.s("service")
+                    ?: o.s("provider_name") ?: return
+                val type = typeOf(o.s("type") ?: o.s("monetizationType"))
+                    .ifBlank { defaultType }
+                if (type.isBlank()) return
+                offers += ProviderOffer(
+                    provider = name,
+                    price = o.s("price")?.takeIf { it.isNotBlank() },
+                    url = o.s("url") ?: o.s("link"),
+                    monetization = type,
+                )
+            }
+        }
+    }
+    for ((key, type) in listOf(
+        "flatrate" to "FLATRATE", "stream" to "FLATRATE", "free" to "FREE",
+        "ads" to "FREE", "rent" to "RENT", "buy" to "BUY", "cinema" to "CINEMA",
+    )) {
+        root.arr(key).forEach { addOffer(it, type) }
+        root.o("providers")?.arr(key)?.forEach { addOffer(it, type) }
+    }
+    for (key in listOf("providers", "streaming", "offers", "results")) {
+        root.arr(key).forEach { addOffer(it, "") }
+    }
+    if (offers.isEmpty()) return null
+    return Availability(groups = groupOffers(offers), source = "Streamx", country = country)
+}
+
+object AvailabilityFetcher {
+    private const val POSITIVE_MS = 24L * 60 * 60 * 1000
+    private const val NEGATIVE_MS = 6L * 60 * 60 * 1000
+
+    private fun toJson(a: Availability): JsonObject = JsonObject().apply {
+        addProperty("source", a.source)
+        addProperty("country", a.country)
+        add("groups", JsonArray().apply {
+            a.groups.forEach { g ->
+                add(JsonObject().apply {
+                    addProperty("label", g.label)
+                    add("offers", JsonArray().apply {
+                        g.offers.forEach { o ->
+                            add(JsonObject().apply {
+                                addProperty("provider", o.provider)
+                                o.logoUrl?.let { addProperty("logo", it) }
+                                o.price?.let { addProperty("price", it) }
+                                o.quality?.let { addProperty("quality", it) }
+                                o.url?.let { addProperty("url", it) }
+                                addProperty("type", o.monetization)
+                            })
+                        }
+                    })
+                })
+            }
+        })
+    }
+
+    private fun fromJson(o: JsonObject): Availability = Availability(
+        source = o.s("source") ?: "JustWatch",
+        country = o.s("country") ?: "IN",
+        groups = o.arr("groups").mapNotNull { el ->
+            val g = el as? JsonObject ?: return@mapNotNull null
+            OfferGroup(
+                label = g.s("label") ?: return@mapNotNull null,
+                offers = g.arr("offers").mapNotNull { oe ->
+                    val x = oe as? JsonObject ?: return@mapNotNull null
+                    ProviderOffer(
+                        provider = x.s("provider") ?: return@mapNotNull null,
+                        logoUrl = x.s("logo"), price = x.s("price"),
+                        quality = x.s("quality"), url = x.s("url"),
+                        monetization = x.s("type") ?: "",
+                    )
+                },
+            )
+        },
+    )
+
+    suspend fun fetch(context: Context, item: MediaItem, region: String): Availability {
+        val country = regionCountryCode(region)
+        val key = "${item.type}:${item.imdb ?: RatingsFetcher.normTitle(item.title)}:" +
+            "${item.year ?: 0}:$country"
+        EnrichCache.read(context, "trackit_availability", key)?.o("data")?.let {
+            return fromJson(it)
+        }
+        val query = """
+            query GetSuggestedTitles(${'$'}country: Country!, ${'$'}language: Language!,
+              ${'$'}first: Int!, ${'$'}filter: TitleFilter) {
+              popularTitles(country: ${'$'}country, first: ${'$'}first, filter: ${'$'}filter) {
+                edges { node {
+                  id objectType objectId
+                  content(country: ${'$'}country, language: ${'$'}language) {
+                    title originalReleaseYear fullPath }
+                  offers(country: ${'$'}country, platform: WEB) {
+                    monetizationType presentationType
+                    retailPrice(language: ${'$'}language) retailPriceValue currency
+                    standardWebURL deeplinkURL(platform: ANDROID)
+                    package { packageId clearName shortName technicalName
+                      icon(profile: S100) }
+                  }
+                } }
+              }
+            }
+        """.trimIndent()
+        val body = JsonObject().apply {
+            addProperty("operationName", "GetSuggestedTitles")
+            add("variables", JsonObject().apply {
+                addProperty("country", country)
+                addProperty("language", "en")
+                addProperty("first", 8)
+                add("filter", JsonObject().apply {
+                    addProperty("searchQuery", item.title)
+                })
+            })
+            addProperty("query", query)
+        }
+        var result = parseJustWatch(
+            httpJson("https://apis.justwatch.com/graphql", body.toString()), item, country,
+        )
+        if (result == null && !item.imdb.isNullOrBlank()) {
+            // Fallback only when JustWatch has no match at all.
+            val type = if (item.isShow) "show" else "movie"
+            result = parseStreamxStreaming(
+                httpJson(
+                    "https://api.streamx.qzz.io/streaming/$type/${item.imdb}?country=$country"
+                ),
+                country,
+            )
+        }
+        val availability = result ?: Availability(country = country)
+        EnrichCache.write(
+            context, "trackit_availability", key, toJson(availability),
+            if (availability.isEmpty) NEGATIVE_MS else POSITIVE_MS,
+        )
+        return availability
+    }
+}
+
+// ---------------------------------------------------------------------
+// Wikidata helpers (shared by box office + franchise; no SPARQL)
+// ---------------------------------------------------------------------
+
+/** Resolve a Wikidata QID from an IMDb id via CirrusSearch. */
+suspend fun wikidataQidForImdb(imdb: String): String? {
+    val url = "https://www.wikidata.org/w/api.php?action=query&list=search" +
+        "&srsearch=${enc("haswbstatement:P345=$imdb")}&format=json&srlimit=5"
+    val root = httpJson(url) ?: return null
+    return root.o("query").arr("search")
+        .mapNotNull { (it as? JsonObject)?.s("title") }
+        .firstOrNull { it.matches(Regex("Q\\d+")) }
+}
+
+/** QIDs whose P179 (part of the series) points at [seriesQid]. */
+suspend fun wikidataReverseSeries(seriesQid: String): List<String> {
+    val url = "https://www.wikidata.org/w/api.php?action=query&list=search" +
+        "&srsearch=${enc("haswbstatement:P179=$seriesQid")}&format=json&srlimit=50"
+    val root = httpJson(url) ?: return emptyList()
+    return root.o("query").arr("search")
+        .mapNotNull { (it as? JsonObject)?.s("title") }
+        .filter { it.matches(Regex("Q\\d+")) }
+}
+
+/** Batch entity fetch (claims + en label + sitelinks), 50 at a time. */
+suspend fun wikidataEntities(qids: List<String>): Map<String, JsonObject> {
+    val out = mutableMapOf<String, JsonObject>()
+    for (chunk in qids.distinct().chunked(50)) {
+        val url = "https://www.wikidata.org/w/api.php?action=wbgetentities" +
+            "&ids=${chunk.joinToString("|")}&props=claims|labels|sitelinks" +
+            "&languages=en&format=json"
+        val entities = httpJson(url)?.o("entities") ?: continue
+        for (qid in chunk) entities.o(qid)?.let { out[qid] = it }
+    }
+    return out
+}
+
+fun JsonObject?.claims(prop: String): List<JsonObject> =
+    this.o("claims").arr(prop).mapNotNull { it as? JsonObject }
+
+fun JsonObject.claimEntityId(): String? =
+    o("mainsnak").o("datavalue").o("value").s("id")
+
+fun JsonObject.claimString(): String? =
+    o("mainsnak").o("datavalue").s("value")
+
+fun JsonObject.qualifierString(prop: String): String? =
+    o("qualifiers").arr(prop).firstOrNull()
+        ?.let { (it as? JsonObject).o("datavalue").s("value") }
+
+fun JsonObject.qualifierEntityId(prop: String): String? =
+    o("qualifiers").arr(prop).firstOrNull()
+        ?.let { (it as? JsonObject).o("datavalue").o("value").s("id") }
+
+fun JsonObject?.entityLabel(): String? =
+    o("labels").o("en").s("value")
+
+fun JsonObject?.entityYear(): Int? =
+    claims("P577").firstOrNull()
+        ?.o("mainsnak")?.o("datavalue")?.o("value")?.s("time")
+        ?.take(5)?.filter { it.isDigit() }?.toIntOrNull()
+
+// ---------------------------------------------------------------------
+// Box office (movies only)
+// ---------------------------------------------------------------------
+
+data class MoneyFigure(
+    val display: String,          // formatted, currency kept: "$2.94B" / "₹135.92 cr"
+    val currency: String,         // USD / INR
+    val amount: Double = 0.0,     // base units (dollars / rupees), 0 if range-only
+)
+
+data class BoxOffice(
+    val budget: MoneyFigure? = null,
+    val gross: MoneyFigure? = null,       // worldwide
+    val indiaNet: MoneyFigure? = null,
+    val opening: MoneyFigure? = null,
+    val grossSource: String? = null,      // Wikipedia / Wikidata / Sacnilk
+    val budgetSource: String? = null,
+) {
+    val isEmpty get() = budget == null && gross == null &&
+        indiaNet == null && opening == null
+}
+
+private fun trimNum(v: Double): String {
+    val s = String.format("%.2f", v)
+    return s.trimEnd('0').trimEnd('.')
+}
+
+/** Format a base-unit amount; currency is never stripped. */
+fun formatMoney(currency: String, amount: Double): String = when (currency) {
+    "INR" -> when {
+        amount >= 1e7 -> "₹${trimNum(amount / 1e7)} cr"
+        amount >= 1e5 -> "₹${trimNum(amount / 1e5)} lakh"
+        else -> "₹${trimNum(amount)}"
+    }
+    else -> when { // USD
+        amount >= 1e9 -> "$${trimNum(amount / 1e9)}B"
+        amount >= 1e6 -> "$${trimNum(amount / 1e6)}M"
+        amount >= 1e3 -> "$${trimNum(amount / 1e3)}K"
+        else -> "$${trimNum(amount)}"
+    }
+}
+
+private fun scaleOf(word: String?): Double = when (word?.lowercase()) {
+    "crore", "crores", "cr" -> 1e7
+    "lakh", "lakhs" -> 1e5
+    "billion", "bn" -> 1e9
+    "million", "mn" -> 1e6
+    "thousand" -> 1e3
+    else -> 1.0
+}
+
+/**
+ * Parse one infobox money value: {{INR|35}} crore, {{USD|356}} million,
+ * $356–400 million, ₹135.92 crore, US$2.943 billion, est. ranges, refs.
+ * Returns null when no currency+number pair is genuinely present.
+ */
+fun parseInfoboxMoney(raw: String?): MoneyFigure? {
+    if (raw.isNullOrBlank()) return null
+    var text = raw
+        .replace(Regex("<ref[^>]*/>"), " ")
+        .replace(Regex("<ref.*?</ref>", RegexOption.DOT_MATCHES_ALL), " ")
+        .replace(Regex("\\{\\{(?:efn|note|small|nowrap)[^}]*}}"), " ")
+    // Currency from template or symbol — required, never assumed.
+    val currency = when {
+        Regex("\\{\\{\\s*(INR|Rs\\.?|rupee)", RegexOption.IGNORE_CASE).containsMatchIn(text) ||
+            text.contains("₹") || Regex("\\bRs\\.?\\s*[\\d]").containsMatchIn(text) -> "INR"
+        Regex("\\{\\{\\s*(USD|US\\$|dollar)", RegexOption.IGNORE_CASE).containsMatchIn(text) ||
+            text.contains("$") -> "USD"
+        else -> return null
+    }
+    // Expand money templates to "number scale" text: {{INR|35|crore}},
+    // {{INR|35 crore}}, {{USD|2.943|billion}}, {{INRConvert|...}} skipped.
+    text = Regex("\\{\\{\\s*(?:INR|USD|US\\$)\\s*\\|([^}]*)}}", RegexOption.IGNORE_CASE)
+        .replace(text) { m ->
+            m.groupValues[1].split("|").joinToString(" ") { it.trim() }
+        }
+    text = text.replace(Regex("\\{\\{[^}]*}}"), " ")
+        .replace("₹", " ").replace("$", " ")
+        .replace(Regex("(?i)\\b(US|Rs\\.?|INR|USD|est\\.?|estimated|approx\\.?|around)\\b"), " ")
+    val numRe = Regex("([\\d][\\d,]*\\.?\\d*)\\s*(crores?|cr|lakhs?|billions?|bn|millions?|mn|thousands?)?",
+        RegexOption.IGNORE_CASE)
+    val matches = numRe.findAll(text).toList()
+    if (matches.isEmpty()) return null
+    val first = matches[0]
+    val firstVal = first.groupValues[1].replace(",", "").toDoubleOrNull() ?: return null
+    var scale = scaleOf(first.groupValues[2].takeIf { it.isNotBlank() })
+    // Range: "356–400 million" / "356 to 400 million" — scale trails.
+    val between = if (matches.size > 1) {
+        text.substring(first.range.last + 1, matches[1].range.first)
+    } else ""
+    val isRange = matches.size > 1 &&
+        (between.contains("–") || between.contains("-") ||
+            between.contains("to", ignoreCase = true))
+    if (isRange) {
+        val second = matches[1]
+        val secondVal = second.groupValues[1].replace(",", "").toDoubleOrNull()
+        val secondScale = scaleOf(second.groupValues[2].takeIf { it.isNotBlank() })
+        if (secondVal != null && secondVal > firstVal) {
+            if (scale == 1.0) scale = secondScale
+            val lo = firstVal * scale
+            val hi = secondVal * if (secondScale != 1.0) secondScale else scale
+            val display = when (currency) {
+                "INR" -> "₹${trimNum(lo / 1e7)}–${trimNum(hi / 1e7)} cr"
+                else -> if (hi >= 1e9) {
+                    "$${trimNum(lo / 1e9)}–${trimNum(hi / 1e9)}B"
+                } else {
+                    "$${trimNum(lo / 1e6)}–${trimNum(hi / 1e6)}M"
+                }
+            }
+            return MoneyFigure(display, currency, hi)
+        }
+    }
+    val amount = firstVal * scale
+    if (amount <= 0) return null
+    return MoneyFigure(formatMoney(currency, amount), currency, amount)
+}
+
+/** Extract |budget= / |gross= from infobox wikitext (section 0). */
+fun parseInfobox(wikitext: String?): Pair<MoneyFigure?, MoneyFigure?> {
+    if (wikitext.isNullOrBlank()) return null to null
+    fun field(name: String): String? {
+        val re = Regex(
+            "(?im)^\\s*\\|\\s*$name\\s*=\\s*(.+?)(?=\\n\\s*\\||\\n}}|\\z)",
+            RegexOption.DOT_MATCHES_ALL,
+        )
+        return re.find(wikitext)?.groupValues?.get(1)?.trim()
+    }
+    return parseInfoboxMoney(field("budget")) to parseInfoboxMoney(field("gross"))
+}
+
+/** Wikidata P2142 (box office) / P2130 (cost) fallback figures. */
+fun parseWikidataMoney(entity: JsonObject?, prop: String): MoneyFigure? {
+    val claims = entity.claims(prop)
+    if (claims.isEmpty()) return null
+    data class Q(val amount: Double, val currency: String, val worldwide: Boolean, val preferred: Boolean)
+    val parsed = claims.mapNotNull { c ->
+        val v = c.o("mainsnak").o("datavalue").o("value") ?: return@mapNotNull null
+        val amount = v.s("amount")?.replace("+", "")?.toDoubleOrNull()
+            ?: return@mapNotNull null
+        val unit = v.s("unit")?.substringAfterLast("/") ?: return@mapNotNull null
+        val currency = when (unit) {
+            "Q4917" -> "USD"
+            "Q80524" -> "INR"
+            else -> return@mapNotNull null
+        }
+        Q(
+            amount, currency,
+            worldwide = c.qualifierEntityId("P3005") == "Q13780930",
+            preferred = c.s("rank") == "preferred",
+        )
+    }
+    if (parsed.isEmpty()) return null
+    // Preferred rank first, then worldwide, then max within one currency
+    // (never compare across currencies).
+    val pick = parsed.firstOrNull { it.preferred }
+        ?: parsed.firstOrNull { it.worldwide }
+        ?: parsed.groupBy { it.currency }.values
+            .maxByOrNull { group -> group.maxOf { it.amount } }
+            ?.maxByOrNull { it.amount }
+        ?: return null
+    return MoneyFigure(formatMoney(pick.currency, pick.amount), pick.currency, pick.amount)
+}
+
+/** Sacnilk slug candidates: title_year first, then title. */
+fun sacnilkCandidates(item: MediaItem): List<String> {
+    val words = item.title.replace(Regex("[^A-Za-z0-9 ]"), " ")
+        .split(Regex("\\s+")).filter { it.isNotBlank() }
+        .joinToString("_") { w ->
+            w.replaceFirstChar { it.uppercase() }
+        }
+    if (words.isBlank()) return emptyList()
+    val suffix = "_Box_Office_Collection_Day_Wise_Worldwide"
+    val out = mutableListOf<String>()
+    item.year?.let { out += "https://www.sacnilk.com/news/${words}_$it$suffix" }
+    out += "https://www.sacnilk.com/news/$words$suffix"
+    return out
+}
+
+data class SacnilkFigures(
+    val worldwide: MoneyFigure? = null,
+    val indiaNet: MoneyFigure? = null,
+    val opening: MoneyFigure? = null,
+)
+
+/** Parse Sacnilk summary figures from page HTML; title must validate. */
+fun parseSacnilk(html: String?, item: MediaItem): SacnilkFigures? {
+    if (html.isNullOrBlank()) return null
+    val text = html
+        .replace(Regex("(?is)<script.*?</script>"), " ")
+        .replace(Regex("(?is)<style.*?</style>"), " ")
+        .replace(Regex("<[^>]+>"), " ")
+        .replace("&nbsp;", " ").replace("&amp;", "&")
+        .replace(Regex("\\s+"), " ")
+    // Validate this page is really about this title.
+    val normText = RatingsFetcher.normTitle(text)
+    if (!normText.contains(RatingsFetcher.normTitle(item.title))) return null
+    fun figure(vararg labels: String): MoneyFigure? {
+        for (label in labels) {
+            val re = Regex(
+                "(?i)$label[^₹\\d]{0,60}₹?\\s*([\\d][\\d,]*\\.?\\d*)\\s*(crores?|cr|lakhs?)?",
+            )
+            val m = re.find(text) ?: continue
+            val v = m.groupValues[1].replace(",", "").toDoubleOrNull() ?: continue
+            if (v <= 0) continue
+            val scale = scaleOf(m.groupValues[2].takeIf { it.isNotBlank() })
+                .let { if (it == 1.0) 1e7 else it } // Sacnilk figures are in cr
+            val amount = v * scale
+            return MoneyFigure(formatMoney("INR", amount), "INR", amount)
+        }
+        return null
+    }
+    val figures = SacnilkFigures(
+        worldwide = figure("worldwide collection", "worldwide gross", "worldwide"),
+        indiaNet = figure("india net collection", "india net", "india collection"),
+        opening = figure("opening day collection", "opening day", "day 1 collection"),
+    )
+    return figures.takeIf {
+        it.worldwide != null || it.indiaNet != null || it.opening != null
+    }
+}
+
+object BoxOfficeFetcher {
+    private const val CACHE_MS = 7L * 24 * 60 * 60 * 1000
+    private const val NEGATIVE_MS = 24L * 60 * 60 * 1000
+
+    private fun moneyJson(m: MoneyFigure?): JsonObject? = m?.let {
+        JsonObject().apply {
+            addProperty("display", it.display)
+            addProperty("currency", it.currency)
+            addProperty("amount", it.amount)
+        }
+    }
+
+    private fun moneyFrom(o: JsonObject?): MoneyFigure? {
+        val display = o.s("display") ?: return null
+        return MoneyFigure(display, o.s("currency") ?: "USD", o.d("amount"))
+    }
+
+    private fun toJson(b: BoxOffice): JsonObject = JsonObject().apply {
+        moneyJson(b.budget)?.let { add("budget", it) }
+        moneyJson(b.gross)?.let { add("gross", it) }
+        moneyJson(b.indiaNet)?.let { add("indiaNet", it) }
+        moneyJson(b.opening)?.let { add("opening", it) }
+        b.grossSource?.let { addProperty("grossSource", it) }
+        b.budgetSource?.let { addProperty("budgetSource", it) }
+    }
+
+    private fun fromJson(o: JsonObject): BoxOffice = BoxOffice(
+        budget = moneyFrom(o.o("budget")),
+        gross = moneyFrom(o.o("gross")),
+        indiaNet = moneyFrom(o.o("indiaNet")),
+        opening = moneyFrom(o.o("opening")),
+        grossSource = o.s("grossSource"),
+        budgetSource = o.s("budgetSource"),
+    )
+
+    suspend fun fetch(context: Context, item: MediaItem): BoxOffice? {
+        if (item.isShow) return null // movies only; section hides for shows
+        val imdb = item.imdb?.takeIf { it.startsWith("tt") } ?: return null
+        val key = "movie:$imdb"
+        EnrichCache.read(context, "trackit_boxoffice", key)?.o("data")?.let {
+            return fromJson(it).takeIf { b -> !b.isEmpty }
+        }
+        val qid = wikidataQidForImdb(imdb)
+        val entity = qid?.let { wikidataEntities(listOf(it))[it] }
+        var budget: MoneyFigure? = null
+        var gross: MoneyFigure? = null
+        var budgetSource: String? = null
+        var grossSource: String? = null
+        // Wikipedia infobox primary.
+        val wikiTitle = entity.o("sitelinks").o("enwiki").s("title")
+        if (!wikiTitle.isNullOrBlank()) {
+            val url = "https://en.wikipedia.org/w/api.php?action=parse" +
+                "&page=${enc(wikiTitle)}&prop=wikitext&section=0&format=json"
+            val wikitext = httpJson(url).o("parse").o("wikitext").s("*")
+            val (b, g) = parseInfobox(wikitext)
+            if (b != null) { budget = b; budgetSource = "Wikipedia" }
+            if (g != null) { gross = g; grossSource = "Wikipedia" }
+        }
+        // Wikidata fallback for whichever figure is missing.
+        if (budget == null) {
+            parseWikidataMoney(entity, "P2130")?.let {
+                budget = it; budgetSource = "Wikidata"
+            }
+        }
+        if (gross == null) {
+            parseWikidataMoney(entity, "P2142")?.let {
+                gross = it; grossSource = "Wikidata"
+            }
+        }
+        // Indian-origin: Sacnilk probe; its worldwide figure wins.
+        val indianOrigin = item.country?.lowercase() == "in" ||
+            gross?.currency == "INR" || budget?.currency == "INR" ||
+            entity.claims("P495").any { it.claimEntityId() == "Q668" }
+        var indiaNet: MoneyFigure? = null
+        var opening: MoneyFigure? = null
+        if (indianOrigin) {
+            for (candidate in sacnilkCandidates(item)) {
+                val figures = parseSacnilk(httpText(candidate, browserUa = true), item)
+                if (figures != null) {
+                    if (figures.worldwide != null) {
+                        gross = figures.worldwide; grossSource = "Sacnilk"
+                    }
+                    indiaNet = figures.indiaNet
+                    opening = figures.opening
+                    break
+                }
+            }
+        }
+        val result = BoxOffice(budget, gross, indiaNet, opening, grossSource, budgetSource)
+        EnrichCache.write(
+            context, "trackit_boxoffice", key, toJson(result),
+            if (result.isEmpty) NEGATIVE_MS else CACHE_MS,
+        )
+        return result.takeIf { !it.isEmpty }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Franchise / cinematic universe
+// ---------------------------------------------------------------------
+
+data class FranchiseMember(
+    val qid: String,
+    val title: String,
+    val year: Int? = null,
+    val imdb: String? = null,
+    val ordinal: Int? = null,   // P1545 series ordinal when known
+) {
+    val poster: String? get() = MetadataFetcher.metahubPoster(imdb)
+}
+
+data class FranchiseRail(val name: String, val members: List<FranchiseMember>)
+
+data class Franchise(
+    val rails: List<FranchiseRail> = emptyList(), // narrow series first, universe second
+) {
+    val isEmpty get() = rails.all { it.members.size < 2 }
+}
+
+/** Release-order sort: ordinal first, then year, then title. */
+fun sortFranchiseMembers(members: List<FranchiseMember>): List<FranchiseMember> =
+    members.distinctBy { it.qid }.sortedWith(
+        compareBy(
+            { it.ordinal ?: Int.MAX_VALUE },
+            { it.year ?: Int.MAX_VALUE },
+            { it.title.lowercase() },
+        )
+    )
+
+/** Members of a series entity from its P527 claims (+P1545 ordinals). */
+fun seriesMemberOrdinals(seriesEntity: JsonObject?): Map<String, Int?> =
+    seriesEntity.claims("P527").mapNotNull { c ->
+        val qid = c.claimEntityId() ?: return@mapNotNull null
+        qid to c.qualifierString("P1545")?.filter { it.isDigit() }?.toIntOrNull()
+    }.toMap()
+
+/** Build a member from a batched entity; null when not a film. */
+fun franchiseMember(
+    qid: String, entity: JsonObject?, ordinal: Int?, requireFilm: Boolean,
+): FranchiseMember? {
+    if (entity == null) return null
+    val title = entity.entityLabel() ?: return null
+    if (requireFilm) {
+        val isFilm = entity.claims("P31").any { it.claimEntityId() == "Q11424" }
+        if (!isFilm) return null
+    }
+    return FranchiseMember(
+        qid = qid,
+        title = title,
+        year = entity.entityYear(),
+        imdb = entity.claims("P345").firstOrNull()?.claimString(),
+        ordinal = ordinal,
+    )
+}
+
+object FranchiseFetcher {
+    private const val CACHE_MS = 30L * 24 * 60 * 60 * 1000
+    private const val NEGATIVE_MS = 7L * 24 * 60 * 60 * 1000
+
+    private fun toJson(f: Franchise): JsonObject = JsonObject().apply {
+        add("rails", JsonArray().apply {
+            f.rails.forEach { rail ->
+                add(JsonObject().apply {
+                    addProperty("name", rail.name)
+                    add("members", JsonArray().apply {
+                        rail.members.forEach { m ->
+                            add(JsonObject().apply {
+                                addProperty("qid", m.qid)
+                                addProperty("title", m.title)
+                                m.year?.let { addProperty("year", it) }
+                                m.imdb?.let { addProperty("imdb", it) }
+                                m.ordinal?.let { addProperty("ordinal", it) }
+                            })
+                        }
+                    })
+                })
+            }
+        })
+    }
+
+    private fun fromJson(o: JsonObject): Franchise = Franchise(
+        rails = o.arr("rails").mapNotNull { el ->
+            val r = el as? JsonObject ?: return@mapNotNull null
+            FranchiseRail(
+                name = r.s("name") ?: return@mapNotNull null,
+                members = r.arr("members").mapNotNull { me ->
+                    val m = me as? JsonObject ?: return@mapNotNull null
+                    FranchiseMember(
+                        qid = m.s("qid") ?: return@mapNotNull null,
+                        title = m.s("title") ?: return@mapNotNull null,
+                        year = m.i("year").takeIf { it > 0 },
+                        imdb = m.s("imdb"),
+                        ordinal = m.i("ordinal").takeIf { it > 0 },
+                    )
+                },
+            )
+        },
+    )
+
+    private suspend fun buildRail(
+        seriesQid: String, seriesEntity: JsonObject?, selfQid: String,
+    ): FranchiseRail? {
+        val ordinals = seriesMemberOrdinals(seriesEntity).toMutableMap()
+        // Universe members often only point AT the series (P179) without
+        // being listed in its P527 — merge the reverse search.
+        val reverse = wikidataReverseSeries(seriesQid)
+        reverse.forEach { if (it !in ordinals) ordinals[it] = null }
+        if (ordinals.size < 2) return null
+        val entities = wikidataEntities(ordinals.keys.toList().take(80))
+        // Ordinals can also live on the member's own P179 claim.
+        fun memberOrdinal(qid: String): Int? = ordinals[qid]
+            ?: entities[qid].claims("P179")
+                .firstOrNull { it.claimEntityId() == seriesQid }
+                ?.qualifierString("P1545")?.filter { it.isDigit() }?.toIntOrNull()
+        var members = ordinals.keys.mapNotNull { qid ->
+            franchiseMember(qid, entities[qid], memberOrdinal(qid), requireFilm = true)
+        }
+        if (members.size < 2) {
+            // Series of non-film items (e.g. TV): keep unfiltered rather
+            // than hiding a real franchise.
+            members = ordinals.keys.mapNotNull { qid ->
+                franchiseMember(qid, entities[qid], memberOrdinal(qid), requireFilm = false)
+            }
+        }
+        if (members.size < 2 || members.none { it.qid == selfQid }) return null
+        val name = seriesEntity.entityLabel() ?: return null
+        return FranchiseRail(name, sortFranchiseMembers(members))
+    }
+
+    private suspend fun chainFallback(
+        selfQid: String, entity: JsonObject,
+    ): FranchiseRail? {
+        // P155 (follows) / P156 (followed by) walk, e.g. Drishyam -> 2.
+        val before = mutableListOf<String>()
+        var cursor: JsonObject? = entity
+        repeat(12) {
+            val prev = cursor.claims("P155").firstOrNull()?.claimEntityId()
+                ?: return@repeat
+            if (prev in before || prev == selfQid) return@repeat
+            before += prev
+            cursor = wikidataEntities(listOf(prev))[prev]
+        }
+        val after = mutableListOf<String>()
+        cursor = entity
+        repeat(12) {
+            val next = cursor.claims("P156").firstOrNull()?.claimEntityId()
+                ?: return@repeat
+            if (next in after || next == selfQid) return@repeat
+            after += next
+            cursor = wikidataEntities(listOf(next))[next]
+        }
+        val ordered = before.reversed() + selfQid + after
+        if (ordered.size < 2) return null
+        val entities = wikidataEntities(ordered)
+        val members = ordered.mapIndexedNotNull { i, qid ->
+            franchiseMember(qid, entities[qid], i + 1, requireFilm = false)
+        }
+        if (members.size < 2) return null
+        val base = members.first().title
+        return FranchiseRail("$base series", sortFranchiseMembers(members))
+    }
+
+    suspend fun fetch(context: Context, item: MediaItem): Franchise? {
+        val imdb = item.imdb?.takeIf { it.startsWith("tt") } ?: return null
+        val key = "${item.type}:$imdb"
+        EnrichCache.read(context, "trackit_franchise", key)?.o("data")?.let {
+            return fromJson(it).takeIf { f -> !f.isEmpty }
+        }
+        val qid = wikidataQidForImdb(imdb)
+        val entity = qid?.let { wikidataEntities(listOf(it))[it] }
+        var franchise = Franchise()
+        if (qid != null && entity != null) {
+            val seriesQids = entity.claims("P179")
+                .mapNotNull { it.claimEntityId() }.distinct()
+            if (seriesQids.isNotEmpty()) {
+                val seriesEntities = wikidataEntities(seriesQids)
+                val rails = coroutineScope {
+                    seriesQids.map { sq ->
+                        async { buildRail(sq, seriesEntities[sq], qid) }
+                    }.mapNotNull { it.await() }
+                }.sortedBy { it.members.size }
+                // Narrow series rail first; universe rail second when it
+                // is a genuinely larger set (MCU-style), not a duplicate.
+                val picked = mutableListOf<FranchiseRail>()
+                rails.firstOrNull()?.let { picked += it }
+                rails.lastOrNull()?.let { universe ->
+                    val narrow = picked.firstOrNull()
+                    if (narrow != null && universe.name != narrow.name &&
+                        universe.members.size >= narrow.members.size + 4
+                    ) {
+                        picked += universe
+                    }
+                }
+                franchise = Franchise(picked)
+            }
+            if (franchise.isEmpty) {
+                chainFallback(qid, entity)?.let { franchise = Franchise(listOf(it)) }
+            }
+        }
+        EnrichCache.write(
+            context, "trackit_franchise", key, toJson(franchise),
+            if (franchise.isEmpty) NEGATIVE_MS else CACHE_MS,
+        )
+        return franchise.takeIf { !it.isEmpty }
+    }
+}

@@ -19,7 +19,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import io.github.monkeyddavid09.trackit.data.Availability
+import io.github.monkeyddavid09.trackit.data.BoxOffice
 import io.github.monkeyddavid09.trackit.data.CalendarEntry
+import io.github.monkeyddavid09.trackit.data.Franchise
+import io.github.monkeyddavid09.trackit.data.FranchiseMember
+import io.github.monkeyddavid09.trackit.data.FranchiseRail
+import io.github.monkeyddavid09.trackit.data.MoneyFigure
+import io.github.monkeyddavid09.trackit.data.OfferGroup
+import io.github.monkeyddavid09.trackit.data.ProviderOffer
 import io.github.monkeyddavid09.trackit.data.ExternalRatings
 import io.github.monkeyddavid09.trackit.data.HistoryEntry
 import io.github.monkeyddavid09.trackit.data.MediaItem
@@ -825,5 +833,301 @@ class ScreenshotTest {
             swipeUp(startY = height * 0.85f, endY = height * 0.62f, durationMillis = 300)
         }
         shot("39-tablet-aakasamlo-detail")
+    }
+
+    // ---- alpha11 screenshots ----
+
+    @Composable
+    private fun emptyStore(): Store {
+        val context = LocalContext.current
+        return androidx.compose.runtime.remember {
+            context.getSharedPreferences("trackit_prefs", android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit()
+            Store(context).apply {
+                loggedIn = true; loaded = true; historyLoaded = true
+                profile = UserProfile("", "", null, null, null)
+                lastEpisodes = 0; lastShowMinutes = 0; lastMovieMinutes = 0
+                lastHistoryCount = 0
+            }
+        }
+    }
+
+    private fun seededIndianAvailability() = Availability(
+        groups = listOf(
+            OfferGroup("Free", listOf(
+                ProviderOffer("JioHotstar", monetization = "ADS", quality = "HD"),
+            )),
+            OfferGroup("Stream", listOf(
+                ProviderOffer("Amazon Prime Video", monetization = "FLATRATE", quality = "HD"),
+                ProviderOffer("Netflix", monetization = "FLATRATE", quality = "4K"),
+            )),
+            OfferGroup("Rent", listOf(
+                ProviderOffer("Apple TV", price = "₹129", quality = "HD", monetization = "RENT"),
+            )),
+            OfferGroup("Buy", listOf(
+                ProviderOffer("Apple TV", price = "₹149", quality = "SD", monetization = "BUY"),
+                ProviderOffer("Apple TV", price = "₹199", quality = "HD", monetization = "BUY"),
+            )),
+            OfferGroup("In cinemas", listOf(
+                ProviderOffer("TicketNew", monetization = "CINEMA"),
+                ProviderOffer("District", monetization = "CINEMA"),
+            )),
+        ),
+        source = "JustWatch", country = "IN",
+    )
+
+    private fun seededIndianBoxOffice() = BoxOffice(
+        budget = MoneyFigure("₹60 cr", "INR", 60e7),
+        gross = MoneyFigure("₹80.45 cr", "INR", 80.45e7),
+        indiaNet = MoneyFigure("₹52.83 cr", "INR", 52.83e7),
+        grossSource = "Sacnilk", budgetSource = "Wikipedia",
+    )
+
+    private fun seededFranchise() = Franchise(
+        rails = listOf(
+            FranchiseRail("Avengers", listOf(
+                FranchiseMember("Q1", "The Avengers", 2012, "tt0848228", 1),
+                FranchiseMember("Q2", "Avengers: Age of Ultron", 2015, "tt2395427", 2),
+                FranchiseMember("Q3", "Avengers: Infinity War", 2018, "tt4154756", 3),
+                FranchiseMember("Q4", "Avengers: Endgame", 2019, "tt4154796", 4),
+            )),
+            FranchiseRail("Marvel Cinematic Universe", listOf(
+                FranchiseMember("Q5", "Iron Man", 2008, "tt0371746", 1),
+                FranchiseMember("Q1", "The Avengers", 2012, "tt0848228", 6),
+                FranchiseMember("Q4", "Avengers: Endgame", 2019, "tt4154796", 22),
+            )),
+        )
+    )
+
+    @Test
+    fun capture_indianDetailAlpha11() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    DetailScreen(
+                        store,
+                        movie("Aakasamlo Oka Tara", 40).apply { userRating = 8 }
+                            .copy(year = 2026, rating = 8.4, released = "2026-12-27"),
+                        onBack = {}, onOpen = {},
+                        seededRatings = ExternalRatings(letterboxd = 3.47, rtAudience = 96),
+                        seededMoctale = MoctaleMeter(
+                            62, 30, 6, 2, 1240, 2000,
+                            "https://www.moctale.in/content/aakasamlo-oka-tara-2026",
+                        ),
+                        seededAvailability = seededIndianAvailability(),
+                        seededBoxOffice = seededIndianBoxOffice(),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        repeat(3) {
+            rule.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.85f, endY = height * 0.3f, durationMillis = 300)
+            }
+            rule.waitForIdle(); Thread.sleep(250)
+        }
+        shot("40-indian-availability-boxoffice")
+    }
+
+    @Test
+    fun capture_franchiseDetailAlpha11() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    DetailScreen(
+                        store,
+                        movie("Avengers: Endgame", 50)
+                            .copy(year = 2019, rating = 8.2, released = "2019-04-26",
+                                imdb = "tt4154796"),
+                        onBack = {}, onOpen = {},
+                        seededRatings = ExternalRatings(imdb = 8.4, metacritic = 78, rtScore = 94),
+                        seededMoctale = MoctaleMeter(
+                            70, 25, 4, 1, 7000, 10000,
+                            "https://www.moctale.in/content/avengers-endgame-2019",
+                        ),
+                        seededAvailability = Availability(
+                            groups = listOf(OfferGroup("Stream", listOf(
+                                ProviderOffer("JioHotstar", monetization = "FLATRATE", quality = "4K"),
+                                ProviderOffer("Vi Movies & TV", monetization = "FLATRATE", quality = "HD"),
+                            ))),
+                            source = "JustWatch", country = "IN",
+                        ),
+                        seededBoxOffice = BoxOffice(
+                            budget = MoneyFigure("$356–400M", "USD", 400e6),
+                            gross = MoneyFigure("$2.94B", "USD", 2.943e9),
+                            grossSource = "Wikipedia", budgetSource = "Wikipedia",
+                        ),
+                        seededFranchise = seededFranchise(),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        repeat(6) {
+            rule.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.85f, endY = height * 0.25f, durationMillis = 300)
+            }
+            rule.waitForIdle(); Thread.sleep(250)
+        }
+        shot("41-franchise-endgame")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi")
+    fun capture_tabletIndianDetailAlpha11() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg),
+                    contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                        DetailScreen(
+                            store,
+                            movie("Drishyam", 60).copy(
+                                year = 2015, rating = 8.2, released = "2015-07-31",
+                            ),
+                            onBack = {}, onOpen = {},
+                            seededRatings = ExternalRatings(imdb = 8.2),
+                            seededMoctale = MoctaleMeter(
+                                80, 20, -1, 0, 6510, 8136,
+                                "https://www.moctale.in/content/drishyam-2015",
+                            ),
+                            seededAvailability = seededIndianAvailability(),
+                            seededBoxOffice = BoxOffice(
+                                budget = MoneyFigure("₹35 cr", "INR", 35e7),
+                                gross = MoneyFigure("₹135.92 cr", "INR", 135.92e7),
+                                grossSource = "Wikipedia", budgetSource = "Wikipedia",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        repeat(2) {
+            rule.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.85f, endY = height * 0.35f, durationMillis = 300)
+            }
+            rule.waitForIdle(); Thread.sleep(250)
+        }
+        shot("42-tablet-indian-availability-boxoffice")
+    }
+
+    // ---- circle-ready fresh install / empty states ----
+
+    @Test
+    fun capture_freshLogin() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val context = LocalContext.current
+                val store = androidx.compose.runtime.remember {
+                    context.getSharedPreferences(
+                        "trackit_prefs", android.content.Context.MODE_PRIVATE,
+                    ).edit().clear().commit()
+                    Store(context).apply { loggedIn = false; profile = null }
+                }
+                LoginScreen(store, onBrowse = {})
+            }
+        }
+        shot("43-fresh-login")
+    }
+
+    @Test
+    fun capture_emptyLibrary() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = emptyStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    LibraryScreen(store, onOpen = {}, onSearch = {}, onOpenLists = {})
+                }
+            }
+        }
+        shot("44-empty-library-watching")
+    }
+
+    @Test
+    fun capture_emptyHome() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = emptyStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    HomeScreen(store, onOpen = {}, onSearch = {})
+                }
+            }
+        }
+        shot("45-empty-home")
+    }
+
+    @Test
+    fun capture_emptyProfile() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = emptyStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    ProfileScreen(store, onOpen = {}, onSettings = {}, onStats = {})
+                }
+            }
+        }
+        shot("46-empty-profile")
+    }
+
+    @Test
+    fun capture_emptyStats() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = emptyStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    StatsScreen(store, onBack = {}, onOpen = {})
+                }
+            }
+        }
+        shot("47-empty-stats")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi")
+    fun capture_tabletEmptyProfile() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = emptyStore()
+                Box(Modifier.fillMaxSize().background(C.Bg),
+                    contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                        ProfileScreen(store, onOpen = {}, onSettings = {}, onStats = {})
+                    }
+                }
+            }
+        }
+        shot("48-tablet-empty-profile")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi")
+    fun capture_tabletEmptyStats() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = emptyStore()
+                Box(Modifier.fillMaxSize().background(C.Bg),
+                    contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                        StatsScreen(store, onBack = {}, onOpen = {})
+                    }
+                }
+            }
+        }
+        shot("49-tablet-empty-stats")
     }
 }

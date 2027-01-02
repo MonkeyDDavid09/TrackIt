@@ -63,7 +63,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.JsonObject
+import io.github.monkeyddavid09.trackit.data.Availability
+import io.github.monkeyddavid09.trackit.data.AvailabilityFetcher
+import io.github.monkeyddavid09.trackit.data.BoxOffice
+import io.github.monkeyddavid09.trackit.data.BoxOfficeFetcher
 import io.github.monkeyddavid09.trackit.data.EpisodeItem
+import io.github.monkeyddavid09.trackit.data.Franchise
+import io.github.monkeyddavid09.trackit.data.FranchiseFetcher
+import io.github.monkeyddavid09.trackit.data.FranchiseMember
 import io.github.monkeyddavid09.trackit.data.ExternalRatings
 import io.github.monkeyddavid09.trackit.data.MediaItem
 import io.github.monkeyddavid09.trackit.data.RatingsFetcher
@@ -91,6 +98,9 @@ fun DetailScreen(
     onBack: () -> Unit, onOpen: (MediaItem) -> Unit,
     seededRatings: ExternalRatings? = null, // QA screenshots only
     seededMoctale: MoctaleMeter? = null, // QA screenshots only
+    seededAvailability: Availability? = null, // QA screenshots only
+    seededBoxOffice: BoxOffice? = null, // QA screenshots only
+    seededFranchise: Franchise? = null, // QA screenshots only
 ) {
     val context = LocalContext.current
     var item by remember(initial.key) { mutableStateOf(initial) }
@@ -105,7 +115,6 @@ fun DetailScreen(
     var showTrailer by remember { mutableStateOf(false) }
     var confirmAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var imageTab by remember { mutableStateOf(0) }
-    val inLists = remember { mutableStateListOf<Pair<String, Int>>() }
     var toast by remember { mutableStateOf<String?>(null) }
     // External ratings (IMDb/Metacritic/RT), keyless — see Ratings.kt.
     var external by remember(initial.key) { mutableStateOf(seededRatings) }
@@ -118,6 +127,14 @@ fun DetailScreen(
 
     var moctale by remember(initial.key) { mutableStateOf(seededMoctale) }
     var moctaleDone by remember(initial.key) { mutableStateOf(seededMoctale != null) }
+    // Alpha11 enrichment: async + parallel + cached; page paints first.
+    var availability by remember(initial.key) { mutableStateOf(seededAvailability) }
+    var availabilityDone by remember(initial.key) {
+        mutableStateOf(seededAvailability != null)
+    }
+    var boxOffice by remember(initial.key) { mutableStateOf(seededBoxOffice) }
+    var franchise by remember(initial.key) { mutableStateOf(seededFranchise) }
+    val detailScope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(item.key, item.imdb) {
         // Ratings + Moctale in parallel with the rest of the page.
         // Keyed on imdb too: if the library item lacked an IMDb id, the
@@ -134,6 +151,22 @@ fun DetailScreen(
                 moctale = MoctaleFetcher.fetch(context, item)
             }
             moctaleDone = true
+        }
+        launch {
+            if (availability == null) {
+                availability = AvailabilityFetcher.fetch(context, item, store.region)
+            }
+            availabilityDone = true
+        }
+        launch {
+            if (boxOffice == null && !item.isShow) {
+                boxOffice = BoxOfficeFetcher.fetch(context, item)
+            }
+        }
+        launch {
+            if (franchise == null) {
+                franchise = FranchiseFetcher.fetch(context, item)
+            }
         }
         // Primary metadata = TMDB-derived (Cinemeta/Streamx meta) unless
         // the user turned "Use Trakt for metadata" ON (Cinopsys parity).
@@ -245,17 +278,6 @@ fun DetailScreen(
             }
             cast.clear(); cast.addAll(parsed)
             castLoading = false
-        }
-        launch {
-            // Lists containing this title; section hides when none/unknown.
-            val listsArr = (store.cachedTrakt("/$kind/${item.traktId}/lists?limit=10")
-                as? com.google.gson.JsonArray)?.toList() ?: emptyList()
-            inLists.clear()
-            inLists.addAll(listsArr.mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val name = o.s("name") ?: return@mapNotNull null
-                name to o.i("item_count")
-            })
         }
         launch {
             val rel = (store.cachedTrakt(
@@ -1010,6 +1032,42 @@ fun DetailScreen(
             }
         }
                 }
+                "Where to watch" -> {
+        item {
+            WhereToWatchSection(
+                availability = availability, done = availabilityDone,
+                region = store.region,
+                onOpen = { url ->
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                },
+            )
+        }
+                }
+                "Box office" -> {
+        if (!item.isShow && boxOffice != null) {
+            item { BoxOfficeSection(boxOffice!!) }
+        }
+                }
+                "Franchise" -> {
+        if (franchise != null && !franchise!!.isEmpty) {
+            item {
+                FranchiseSection(
+                    franchise = franchise!!,
+                    watchedOf = { member -> store.franchiseWatched(member) },
+                    isCurrent = { member ->
+                        member.imdb != null && member.imdb == item.imdb
+                    },
+                    onOpenMember = { member ->
+                        detailScope.launch {
+                            onOpen(store.resolveFranchiseMember(member))
+                        }
+                    },
+                )
+            }
+        }
+                }
                 "More like this" -> {
         // More like this
         if (related.isNotEmpty()) {
@@ -1093,37 +1151,6 @@ fun DetailScreen(
                                 .height(if (imageTab == 0) 153.dp else 177.dp),
                             radius = 14,
                         )
-                    }
-                }
-            }
-        }
-                }
-                "In lists" -> {
-        // In lists: only when Trakt actually returns lists for this title.
-        if (inLists.isNotEmpty()) {
-            item {
-                Spacer(Modifier.height(26.dp))
-                SectionTitle("In lists", modifier = Modifier.padding(horizontal = 16.dp))
-                Spacer(Modifier.height(14.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(inLists, key = { it.first }) { (name, count) ->
-                        Column(
-                            Modifier.width(196.dp).clip(RoundedCornerShape(16.dp))
-                                .background(C.Card).padding(12.dp)
-                        ) {
-                            Poster(item.poster, Modifier.width(92.dp).height(138.dp), radius = 10)
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                name, color = C.Text, fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold, maxLines = 2,
-                                overflow = TextOverflow.Ellipsis, lineHeight = 18.sp,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text("$count items", color = C.Muted, fontSize = 13.sp)
-                        }
                     }
                 }
             }
@@ -1553,5 +1580,247 @@ private fun IntegrationButton(label: String, modifier: Modifier = Modifier, onCl
         Text(label, color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.width(6.dp))
         Text("↗", color = C.Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/**
+ * Where to watch (alpha11): every source grouped Free / Stream / Rent /
+ * Buy / In cinemas, provider logo chips + price + quality, tap opens
+ * the provider (deeplink) or JustWatch. Honest empty state — never a
+ * guessed provider.
+ */
+@Composable
+fun WhereToWatchSection(
+    availability: Availability?, done: Boolean, region: String,
+    onOpen: (String) -> Unit,
+) {
+    Spacer(Modifier.height(26.dp))
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SectionTitle("Where to watch", modifier = Modifier.weight(1f))
+        Text(
+            when {
+                availability != null && !availability.isEmpty ->
+                    "${availability.source} · ${availability.country}"
+                else -> region
+            },
+            color = C.Muted, fontSize = 12.sp,
+        )
+    }
+    Spacer(Modifier.height(14.dp))
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(18.dp)).background(C.cardGlass)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        when {
+            availability != null && !availability.isEmpty -> {
+                availability.groups.forEachIndexed { index, group ->
+                    if (index > 0) Spacer(Modifier.height(16.dp))
+                    Text(
+                        group.label.uppercase(), color = C.Muted, fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        group.offers.forEach { offer ->
+                            Row(
+                                Modifier.clip(RoundedCornerShape(14.dp))
+                                    .background(C.Card2)
+                                    .clickable(enabled = offer.url != null) {
+                                        offer.url?.let(onOpen)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (offer.logoUrl != null) {
+                                    Poster(offer.logoUrl, Modifier.size(36.dp), radius = 8)
+                                    Spacer(Modifier.width(9.dp))
+                                }
+                                Column {
+                                    Text(
+                                        offer.provider, color = C.Text, fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1, softWrap = false,
+                                    )
+                                    val sub = listOfNotNull(offer.price, offer.quality)
+                                        .joinToString(" · ")
+                                    if (sub.isNotBlank()) {
+                                        Text(sub, color = C.Muted, fontSize = 11.sp,
+                                            maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            done -> Text(
+                "No streaming, rent or buy options found in $region yet.",
+                color = C.Muted, fontSize = 13.sp, lineHeight = 17.sp,
+            )
+            else -> {
+                repeat(2) {
+                    Box(
+                        Modifier.fillMaxWidth().height(44.dp)
+                            .clip(RoundedCornerShape(12.dp)).background(C.Card2)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Box office (alpha11, movies only): budget + worldwide + India net /
+ *  opening where known, currency kept, source labelled per figure. */
+@Composable
+fun BoxOfficeSection(boxOffice: BoxOffice) {
+    Spacer(Modifier.height(26.dp))
+    SectionTitle("Box office", modifier = Modifier.padding(horizontal = 16.dp))
+    Spacer(Modifier.height(14.dp))
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(18.dp)).background(C.cardGlass)
+            .padding(horizontal = 18.dp, vertical = 6.dp),
+    ) {
+        boxOffice.budget?.let {
+            BoxOfficeRow("Budget", it.display, boxOffice.budgetSource)
+        }
+        boxOffice.gross?.let {
+            BoxOfficeRow("Box office (worldwide)", it.display, boxOffice.grossSource)
+        }
+        boxOffice.indiaNet?.let {
+            BoxOfficeRow("India net", it.display, "Sacnilk")
+        }
+        boxOffice.opening?.let {
+            BoxOfficeRow("Opening day", it.display, "Sacnilk")
+        }
+    }
+}
+
+@Composable
+private fun BoxOfficeRow(label: String, value: String, source: String?) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = C.Text, fontSize = 15.sp)
+            if (!source.isNullOrBlank()) {
+                Text("via $source", color = C.Muted, fontSize = 11.sp)
+            }
+        }
+        Text(
+            value, color = C.Text, fontSize = 16.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+        )
+    }
+}
+
+/**
+ * Franchise / universe (alpha11): poster rail(s) with watched state +
+ * numbered release-order list. Chronological order is not available
+ * from the source and is never faked — the list is labelled honestly.
+ */
+@Composable
+fun FranchiseSection(
+    franchise: Franchise,
+    watchedOf: (FranchiseMember) -> Boolean,
+    isCurrent: (FranchiseMember) -> Boolean,
+    onOpenMember: (FranchiseMember) -> Unit,
+) {
+    franchise.rails.forEach { rail ->
+        Spacer(Modifier.height(26.dp))
+        SectionTitle(rail.name, modifier = Modifier.padding(horizontal = 16.dp))
+        Spacer(Modifier.height(14.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(rail.members, key = { it.qid }) { member ->
+                Column(
+                    Modifier.width(104.dp).clickable { onOpenMember(member) }
+                ) {
+                    Box {
+                        Poster(member.poster, Modifier.size(104.dp, 156.dp), radius = 12)
+                        if (watchedOf(member)) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd)
+                                    .offset(x = 4.dp, y = (-4).dp)
+                            ) { CheckBadge() }
+                        }
+                        if (isCurrent(member)) {
+                            Box(
+                                Modifier.align(Alignment.BottomStart)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(C.Accent)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    "This title", color = Color.Black, fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1, softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        member.title, color = C.Text, fontSize = 12.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp,
+                    )
+                    member.year?.let {
+                        Text("$it", color = C.Muted, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                .clip(RoundedCornerShape(18.dp)).background(C.cardGlass)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+        ) {
+            Text(
+                "Watch order · Release order", color = C.Muted, fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            rail.members.forEachIndexed { index, member ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable { onOpenMember(member) }
+                        .padding(vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${index + 1}", color = C.Accent, fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.width(30.dp),
+                    )
+                    Text(
+                        member.title, color = C.Text, fontSize = 14.sp,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (watchedOf(member)) {
+                        Icon(
+                            Icons.Filled.Check, "Watched", tint = C.Green,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    member.year?.let {
+                        Text("$it", color = C.Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
     }
 }

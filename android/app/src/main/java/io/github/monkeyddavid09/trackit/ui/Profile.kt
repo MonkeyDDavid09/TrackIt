@@ -106,6 +106,7 @@ fun ProfileScreen(
     onYearReview: () -> Unit = {},
 ) {
     val profile = store.profile
+    val context = androidx.compose.ui.platform.LocalContext.current
     var tab by remember { mutableStateOf(0) }
     val tabs = store.profileSectionOrder
     // Never paint zeros during/after a failed sync: last-good totals win
@@ -133,7 +134,11 @@ fun ProfileScreen(
                         .padding(horizontal = 18.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
-                    Icon(Icons.Filled.Share, "Share", tint = C.Text, modifier = Modifier.size(24.dp))
+                    Icon(
+                        Icons.Filled.Share, "Share TrackIt", tint = C.Text,
+                        modifier = Modifier.size(24.dp)
+                            .clickable { shareTrackItApp(context) },
+                    )
                     Icon(
                         Icons.Filled.Settings, "Settings", tint = C.Text,
                         modifier = Modifier.size(24.dp).clickable { onSettings() },
@@ -147,6 +152,16 @@ fun ProfileScreen(
                     Spacer(Modifier.weight(1f))
                     Box(
                         Modifier.clip(RoundedCornerShape(999.dp)).background(C.Card2)
+                            .clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://trakt.tv/settings"),
+                                        )
+                                    )
+                                }
+                            }
                             .padding(horizontal = 20.dp, vertical = 11.dp)
                     ) {
                         Text("Edit profile", color = C.Text, fontSize = 13.sp, maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
@@ -154,18 +169,23 @@ fun ProfileScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    profile?.name?.ifBlank { profile.username } ?: "TrackIt",
+                    profile?.name?.ifBlank { profile.username }
+                        ?.ifBlank { "Welcome" } ?: "Welcome",
                     color = C.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("@${profile?.username ?: ""}", color = C.Muted, fontSize = 15.sp)
-                    Spacer(Modifier.width(10.dp))
-                    Box(
-                        Modifier.clip(RoundedCornerShape(6.dp)).background(C.Pink)
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    ) {
-                        Text("✓+", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                if (!profile?.username.isNullOrBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("@${profile!!.username}", color = C.Muted, fontSize = 15.sp)
+                        if (profile.vip) {
+                            Spacer(Modifier.width(10.dp))
+                            Box(
+                                Modifier.clip(RoundedCornerShape(6.dp)).background(C.Pink)
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            ) {
+                                Text("✓+", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -196,7 +216,7 @@ fun ProfileScreen(
                         }.getOrDefault("")
                         Text("▦ Joined $joined", color = C.Muted, fontSize = 13.sp)
                     }
-                    profile?.location?.let {
+                    profile?.location?.takeIf { it.isNotBlank() }?.let {
                         Text("◎ $it", color = C.Muted, fontSize = 13.sp)
                     }
                 }

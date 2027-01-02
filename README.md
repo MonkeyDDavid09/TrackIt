@@ -52,3 +52,14 @@ TrackIt uses Trakt but is not endorsed or certified by Trakt.
 - TrackIt is an independent project. It is not connected to Cinopsys or any
   other tracker app.
 - TrackIt uses Trakt but is not endorsed or certified by Trakt.
+
+
+## Android app & Trakt Production
+
+TrackIt for Android lives in [`android/`](android/). It signs in with
+Trakt's device-code flow using TrackIt's Trakt **Production** app
+(302319). The embedded Trakt Client ID is a **public identifier, not a
+secret** — auth is PKCE/device-code with no client secret in the app,
+so anyone can download TrackIt and sign in with their own Trakt
+account. Latest build:
+https://github.com/MonkeyDDavid09/TrackIt/releases/latest

@@ -67,14 +67,11 @@ fun LoginScreen(store: Store, onBrowse: () -> Unit) {
             Spacer(Modifier.height(110.dp))
             Box(
                 Modifier.size(92.dp).clip(RoundedCornerShape(24.dp))
-                    .background(
-                        androidx.compose.ui.graphics.Brush.linearGradient(
-                            listOf(Color(0xFF7C5CFF), Color(0xFF4B7BFF))
-                        )
-                    ),
+                    .background(Color.Black)
+                    .border(1.dp, C.Line, RoundedCornerShape(24.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("▶", color = C.Text, fontSize = 32.sp)
+                Text("▶", color = Color.White, fontSize = 32.sp)
             }
             Spacer(Modifier.height(24.dp))
             Text("TrackIt", color = C.Text, fontSize = 32.sp, fontWeight = FontWeight.Bold)
@@ -83,6 +80,21 @@ fun LoginScreen(store: Store, onBrowse: () -> Unit) {
                 "Your movies and shows, exactly where you left them. Sign in with Trakt to load your library.",
                 color = C.Muted, fontSize = 14.sp, lineHeight = 18.sp,
             )
+            if (store.needsRelogin) {
+                Spacer(Modifier.height(18.dp))
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        .background(C.Card).border(1.dp, C.Line, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                ) {
+                    Text(
+                        "TrackIt now uses its production Trakt app. Sign in " +
+                            "once more to reconnect — your library, settings " +
+                            "and downloads stay exactly as they are.",
+                        color = C.Text, fontSize = 13.sp, lineHeight = 17.sp,
+                    )
+                }
+            }
             Spacer(Modifier.height(40.dp))
             if (store.deviceUserCode != null) {
                 Text("Enter this code at trakt.tv/activate", color = C.Muted, fontSize = 14.sp)
@@ -254,7 +266,7 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(20.dp))
             Text(
-                "TrackIt 2.0.0-alpha10",
+                "TrackIt 2.0.0-alpha11",
                 color = C.Muted2, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 22.dp),
             )
@@ -993,7 +1005,10 @@ private fun StoragePage(store: Store, toast: (String) -> Unit) {
 @Composable
 private fun SupportPage(store: Store) {
     val context = LocalContext.current
-    SettingTextRow("TrackIt 2.0.0-alpha10", "Movie & show tracking, Cinopsys-style")
+    SettingTextRow("TrackIt 2.0.0-alpha11", "Movie & show tracking, Cinopsys-style")
+    SettingActionRow("Share TrackIt with your circle") {
+        shareTrackItApp(context)
+    }
     SettingActionRow("GitHub — MonkeyDDavid09/TrackIt") {
         runCatching {
             context.startActivity(
@@ -1014,7 +1029,8 @@ private fun SupportPage(store: Store) {
     SettingTextRow(
         "Data sources",
         "Trakt (library & tracking), TMDB-derived artwork via Cinemeta/Metahub, " +
-            "IMDb/Metacritic/Rotten Tomatoes/AniList/TVmaze ratings, Moctale Meter. " +
+            "IMDb/Metacritic/Rotten Tomatoes/AniList/TVmaze ratings, Moctale Meter, " +
+            "JustWatch availability, Wikipedia/Wikidata/Sacnilk box office. " +
             "No API keys needed.",
     )
     SettingTextRow(

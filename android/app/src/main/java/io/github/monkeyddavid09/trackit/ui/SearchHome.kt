@@ -251,8 +251,11 @@ fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit, 
                     Text("TrackIt", color = C.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        store.profile?.let { "Welcome back, ${it.name.ifBlank { it.username }}" }
-                            ?: "Your movies and shows, in one place",
+                        store.profile?.let {
+                            val who = it.name.ifBlank { it.username }
+                            if (who.isBlank()) "Your movies and shows, in one place"
+                            else "Welcome back, $who"
+                        } ?: "Your movies and shows, in one place",
                         color = C.Muted, fontSize = 14.sp,
                     )
                     Spacer(Modifier.height(20.dp))
@@ -276,6 +279,18 @@ fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit, 
                     val s = item.nextSeason; val e = item.nextEpisode
                     if (s != null && e != null) store.markWatched(item, s, e)
                 })
+            }
+        }
+        if (upNext.isEmpty() && recent.isEmpty() &&
+            store.watchlistMovies.isEmpty() && store.watchlistShows.isEmpty() &&
+            store.loaded && !store.loading
+        ) {
+            item {
+                EmptyState(
+                    "Start your library",
+                    "Search for a movie or show, mark it watched or add it " +
+                        "to your watchlist — it will appear here.",
+                )
             }
         }
         item { PosterRail(store, "Trending Shows", store.trendingShows, onOpen, onSeeAll = { onSeeAll("trendingShows", "Trending Shows") }) }

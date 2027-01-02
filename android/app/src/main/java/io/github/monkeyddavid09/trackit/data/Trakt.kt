@@ -30,8 +30,12 @@ import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
 
 object TraktConfig {
-    // Public Trakt Client ID (public identifier, safe to embed; no secret).
-    const val CLIENT_ID = "TSxYtCyq2pd5iANsuQQXuzJ0_4XwUaBnqRXfQR9vLEk"
+    // Trakt Production app 302319 (granted 2027-01-02). The Client ID is
+    // a PUBLIC identifier — safe to embed, it is not a secret. Auth is
+    // PKCE/device-code with no client secret anywhere in the app, so
+    // anyone in Rohit's circle can download TrackIt and sign in with
+    // their own Trakt account.
+    const val CLIENT_ID = "y9mwbpcg0b3u1x5a2h1p7y7n8m6i8z8t"
     const val BASE = "https://api.trakt.tv"
 }
 
@@ -123,7 +127,54 @@ class TraktClient(private val secure: SecureStore) {
 
     val isLoggedIn get() = !accessToken.isNullOrBlank()
 
+    /** Called when an authenticated request still 401s after a refresh
+     *  attempt (e.g. a token issued under the old dev app). Store turns
+     *  this into a one-time re-login prompt; nothing local is wiped. */
+    var onAuthFailure: (() -> Unit)? = null
+
+    @Volatile private var refreshing = false
+
+    /** Refresh-token grant (public client, no secret). True on success. */
+    suspend fun refreshAccessToken(): Boolean {
+        val refresh = refreshToken?.takeIf { it.isNotBlank() } ?: return false
+        if (refreshing) return false
+        refreshing = true
+        try {
+            val body = JsonObject().apply {
+                addProperty("refresh_token", refresh)
+                addProperty("client_id", TraktConfig.CLIENT_ID)
+                addProperty("grant_type", "refresh_token")
+            }
+            val res = rawRequest("POST", "/oauth/token", body, auth = false)
+            val obj = res.body as? JsonObject ?: return false
+            if (res.code !in 200..299) return false
+            val access = obj.s("access_token")?.takeIf { it.isNotBlank() }
+                ?: return false
+            accessToken = access
+            obj.s("refresh_token")?.takeIf { it.isNotBlank() }
+                ?.let { refreshToken = it }
+            return true
+        } finally {
+            refreshing = false
+        }
+    }
+
     suspend fun request(
+        method: String, path: String, body: JsonObject? = null, auth: Boolean = true,
+    ): ApiResult {
+        val first = rawRequest(method, path, body, auth)
+        if (first.code != 401 || !auth || accessToken.isNullOrBlank()) return first
+        // Expired token, or one issued under the old dev app: try one
+        // refresh, retry once, then ask for a fresh login (no wipe).
+        if (refreshAccessToken()) {
+            val retry = rawRequest(method, path, body, auth)
+            if (retry.code != 401) return retry
+        }
+        onAuthFailure?.invoke()
+        return first
+    }
+
+    private suspend fun rawRequest(
         method: String, path: String, body: JsonObject? = null, auth: Boolean = true,
     ): ApiResult = withContext(Dispatchers.IO) {
         val builder = Request.Builder()
@@ -131,7 +182,7 @@ class TraktClient(private val secure: SecureStore) {
             .header("Content-Type", "application/json")
             .header("trakt-api-version", "2")
             .header("trakt-api-key", TraktConfig.CLIENT_ID)
-            .header("User-Agent", "TrackIt/2.0.0-alpha10 (Android)")
+            .header("User-Agent", "TrackIt/2.0.0-alpha11 (Android)")
         if (auth) accessToken?.let { builder.header("Authorization", "Bearer $it") }
         when (method) {
             "POST" -> builder.post((body?.toString() ?: "{}").toRequestBody("application/json".toMediaType()))

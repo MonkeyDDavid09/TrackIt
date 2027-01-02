@@ -337,7 +337,7 @@ fun StatsScreen(
                     splitTotal > 0 -> showMin.toFloat() / splitTotal
                     else -> 0f
                 }
-                DonutChart(frac, Modifier.size(240.dp).align(Alignment.CenterHorizontally))
+                DonutChart(frac, Modifier.size(240.dp).align(Alignment.CenterHorizontally), hasData = splitTotal > 0)
                 Spacer(Modifier.height(18.dp))
                 Column(
                     Modifier.fillMaxWidth(),

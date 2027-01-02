@@ -29,11 +29,26 @@ class Store(context: Context) {
         // Alpha10: repair poisoned alpha9 prefs (notif_watchlist key
         // collision crash loop) BEFORE any typed read below.
         PrefsSanitizer.sanitize(context)
+        trakt.onAuthFailure = {
+            // Refresh failed under the production app: prompt re-login,
+            // keep every local list/setting/cache exactly as it is.
+            if (loggedIn) {
+                needsRelogin = true
+                loggedIn = false
+            }
+        }
     }
 
     val scope = CoroutineScope(Dispatchers.Main)
 
-    var loggedIn by mutableStateOf(trakt.isLoggedIn)
+    // Alpha11 production Trakt app: a token issued under the old dev
+    // app (no marker, or a different client id) prompts ONE re-login.
+    // Local data, settings and cache are preserved — never wiped.
+    var needsRelogin by mutableStateOf(
+        trakt.isLoggedIn &&
+            prefs.getString("trakt_client_id", null) != TraktConfig.CLIENT_ID
+    )
+    var loggedIn by mutableStateOf(trakt.isLoggedIn && !needsRelogin)
     var loading by mutableStateOf(false)
     var loaded by mutableStateOf(false)
     var syncStatus by mutableStateOf<String?>(null)
@@ -134,8 +149,7 @@ class Store(context: Context) {
 
     private fun orderPref(key: String, default: List<String>): List<String> {
         val saved = (prefs.getString(key, "") ?: "").split(",").filter { it.isNotBlank() }
-        val merged = saved.filter { it in default }.distinct() + default.filter { it !in saved }
-        return merged
+        return PrefsSanitizer.cleanOrder(saved, default)
     }
     var contentOrder by mutableStateOf(orderPref("order_content", listOf("Movies", "Shows", "Lists")))
     var contentHidden by mutableStateOf(
@@ -152,10 +166,7 @@ class Store(context: Context) {
         orderPref("order_ratings", PrefsSanitizer.ORDER_DEFAULTS.getValue("order_ratings"))
     )
     var detailSectionOrder by mutableStateOf(
-        orderPref(
-            "order_detail",
-            listOf("Community ratings", "Cast & Crew", "Seasons", "Release Dates", "More like this", "Videos", "Images", "In lists"),
-        )
+        orderPref("order_detail", PrefsSanitizer.ORDER_DEFAULTS.getValue("order_detail"))
     )
 
     fun moveOrder(which: String, index: Int, dir: Int) {
@@ -323,6 +334,8 @@ class Store(context: Context) {
                         trakt.accessToken = pObj.s("access_token")
                         trakt.refreshToken = pObj.s("refresh_token")
                         deviceCode = null; deviceUserCode = null; loginBusy = false
+                        savePref("trakt_client_id", TraktConfig.CLIENT_ID)
+                        needsRelogin = false
                         loggedIn = true
                         loadAll(force = true)
                         return@launch
@@ -344,6 +357,8 @@ class Store(context: Context) {
 
     fun logout() {
         trakt.accessToken = null; trakt.refreshToken = null
+        prefs.edit().remove("trakt_client_id").apply()
+        needsRelogin = false
         secure.clear()
         loggedIn = false; loaded = false; profile = null
         listOf(watchedMovies, watchedShows, watchlistMovies, watchlistShows, droppedShows,
@@ -413,6 +428,39 @@ class Store(context: Context) {
     suspend fun cachedTrakt(
         path: String, maxAgeMs: Long = 12 * 3600_000L,
     ): com.google.gson.JsonElement? = cachedGet(path, force = false, maxAgeMs = maxAgeMs)
+
+    /**
+     * Alpha11 franchise tap: library copy first (watched state intact),
+     * else lazy Trakt search by IMDb id, else a constructed item so the
+     * detail page still opens (ratings/availability key off IMDb).
+     */
+    suspend fun resolveFranchiseMember(member: FranchiseMember): MediaItem {
+        val imdb = member.imdb
+        if (!imdb.isNullOrBlank()) {
+            (watchedMovies + watchlistMovies + favoriteMovies)
+                .firstOrNull { it.imdb == imdb }?.let { return it }
+            val found = cachedTrakt("/search/imdb/$imdb?type=movie")
+                as? com.google.gson.JsonArray
+            val movieObj = found?.firstOrNull()
+                ?.let { (it as? JsonObject).o("movie") }
+            if (movieObj != null) {
+                val parsed = parseMedia("movie", movieObj)
+                if (parsed.poster.isNullOrBlank()) parsed.poster = member.poster
+                parsed.watched = watchedMovies.any { it.key == parsed.key }
+                return parsed
+            }
+        }
+        return MediaItem(
+            type = "movie",
+            traktId = -member.qid.hashCode().toLong().coerceAtLeast(1),
+            imdb = imdb, title = member.title, year = member.year,
+            poster = member.poster,
+        )
+    }
+
+    /** Watched state for a franchise member, matched by IMDb id. */
+    fun franchiseWatched(member: FranchiseMember): Boolean =
+        !member.imdb.isNullOrBlank() && watchedMovies.any { it.imdb == member.imdb }
 
     private suspend fun cachedGet(
         path: String, force: Boolean, maxAgeMs: Long = 6 * 3600_000L,
@@ -1484,6 +1532,12 @@ class Store(context: Context) {
             .edit().clear().apply()
         appContext.getSharedPreferences("trackit_moctale", Context.MODE_PRIVATE)
             .edit().clear().apply()
+        for (name in listOf(
+            "trackit_availability", "trackit_boxoffice", "trackit_franchise",
+        )) {
+            appContext.getSharedPreferences(name, Context.MODE_PRIVATE)
+                .edit().clear().apply()
+        }
     }
 
     fun storageUsage(): String {

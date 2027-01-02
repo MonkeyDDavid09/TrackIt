@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
@@ -150,6 +151,26 @@ object C {
     }
 }
 
+const val TRACKIT_RELEASE_URL =
+    "https://github.com/MonkeyDDavid09/TrackIt/releases/latest"
+
+/** Share TrackIt itself (circle-ready alpha11) via the Android sheet. */
+fun shareTrackItApp(context: android.content.Context) {
+    runCatching {
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(
+                android.content.Intent.EXTRA_TEXT,
+                "TrackIt — track movies & shows with Trakt, Cinopsys-style. " +
+                    "Get the latest build: $TRACKIT_RELEASE_URL",
+            )
+        }
+        context.startActivity(
+            android.content.Intent.createChooser(send, "Share TrackIt")
+        )
+    }
+}
+
 @Composable
 fun Poster(url: String?, modifier: Modifier = Modifier, radius: Int = 10) {
     val context = LocalContext.current
@@ -172,7 +193,16 @@ fun Poster(url: String?, modifier: Modifier = Modifier, radius: Int = 10) {
 @Composable
 fun CircleImage(url: String?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    Box(modifier.clip(CircleShape).background(C.Card2)) {
+    Box(
+        modifier.clip(CircleShape).background(C.Card2),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (url.isNullOrBlank()) {
+            Icon(
+                Icons.Filled.Person, null, tint = C.Muted,
+                modifier = Modifier.fillMaxSize(0.55f),
+            )
+        }
         if (!url.isNullOrBlank()) {
             AsyncImage(
                 model = ImageRequest.Builder(context).data(url)
@@ -469,6 +499,12 @@ fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
 
 @Composable
 fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modifier, highlightMax: Boolean = true, onBarClick: ((Int) -> Unit)? = null) {
+    if (values.isEmpty()) {
+        Box(modifier.fillMaxWidth().height(80.dp), contentAlignment = Alignment.Center) {
+            Text("No ratings yet", color = C.Muted, fontSize = 14.sp)
+        }
+        return
+    }
     val max = (values.maxOrNull() ?: 1).coerceAtLeast(1)
     val maxIdx = values.indexOf(values.maxOrNull() ?: 0)
     // Reserved slots so count labels are never clipped by the tallest bar:
@@ -517,7 +553,7 @@ fun Histogram(values: List<Int>, labels: List<String>, modifier: Modifier = Modi
 }
 
 @Composable
-fun DonutChart(showFraction: Float, modifier: Modifier = Modifier) {
+fun DonutChart(showFraction: Float, modifier: Modifier = Modifier, hasData: Boolean = true) {
     val anim by animateFloatAsState(showFraction, tween(900), label = "donut")
     Box(modifier, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
@@ -525,6 +561,14 @@ fun DonutChart(showFraction: Float, modifier: Modifier = Modifier) {
             val inset = stroke / 2 + 4f
             val arcSize = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2)
             val topLeft = Offset(inset, inset)
+            if (!hasData) {
+                drawArc(
+                    color = C.Segment, startAngle = -90f, sweepAngle = 360f,
+                    useCenter = false, topLeft = topLeft, size = arcSize,
+                    style = Stroke(width = stroke),
+                )
+                return@Canvas
+            }
             drawArc(
                 color = C.Teal, startAngle = -90f, sweepAngle = 360f * (1f - anim),
                 useCenter = false, topLeft = topLeft, size = arcSize,
@@ -537,8 +581,12 @@ fun DonutChart(showFraction: Float, modifier: Modifier = Modifier) {
             )
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("${(anim * 100).toInt()}%", color = C.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            Text("Shows", color = C.Muted, fontSize = 13.sp)
+            Text(
+                if (hasData) "${(anim * 100).toInt()}%" else "—",
+                color = C.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold,
+            )
+            Text(if (hasData) "Shows" else "No watch time yet",
+                color = C.Muted, fontSize = 13.sp)
         }
     }
 }

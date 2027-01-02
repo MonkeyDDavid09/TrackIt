@@ -245,10 +245,11 @@ class LogicTest {
         assertEquals(0.92f, clean["widget_opacity"])
         assertFalse(clean.containsKey("backup_folder"))
         assertEquals("Shows,Movies,Lists", clean["order_content"])
-        // New pills appended to a saved order (filter+distinct+append).
+        // Alpha11: missing entries insert at their default-relative
+        // spot (You was saved early, so later defaults land after it).
         assertEquals(
-            "Trakt,IMDb,You,Letterboxd,Metacritic,Rotten Tomatoes," +
-                "RT Audience,AniList,TVmaze",
+            "Trakt,IMDb,Letterboxd,Metacritic,Rotten Tomatoes," +
+                "RT Audience,AniList,TVmaze,You",
             clean["order_ratings"],
         )
         // At least one of Movies/Shows visible: first in order unhidden.

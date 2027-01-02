@@ -41,9 +41,13 @@ object PrefsSanitizer {
             "Trakt", "IMDb", "Letterboxd", "Metacritic", "Rotten Tomatoes",
             "RT Audience", "AniList", "TVmaze", "You",
         ),
+        // Alpha11: "In lists" removed entirely (saved orders drop it via
+        // the filter below); availability near the top like Cinopsys,
+        // box office + franchise lower.
         "order_detail" to listOf(
-            "Community ratings", "Cast & Crew", "Seasons", "Release Dates",
-            "More like this", "Videos", "Images", "In lists",
+            "Where to watch", "Community ratings", "Cast & Crew", "Seasons",
+            "Release Dates", "Box office", "Franchise",
+            "More like this", "Videos", "Images",
         ),
     )
 
@@ -182,9 +186,7 @@ object PrefsSanitizer {
             } else {
                 emptyList()
             }
-            val cleaned = saved.filter { it in default }.distinct() +
-                default.filter { it !in saved }
-            out[k] = cleaned.joinToString(",")
+            out[k] = cleanOrder(saved, default).joinToString(",")
         }
 
         // content_hidden: known types only, and at least one of
@@ -229,6 +231,27 @@ object PrefsSanitizer {
         }
 
         return out
+    }
+
+    /**
+     * Repair a saved order: drop unknown entries (e.g. alpha11's removed
+     * "In lists"), de-duplicate, and insert missing defaults at their
+     * default-relative position — a newly added section lands where it
+     * belongs, not dumped at the end of an old saved order.
+     */
+    fun cleanOrder(saved: List<String>, default: List<String>): List<String> {
+        val cleaned = saved.filter { it in default }.distinct().toMutableList()
+        for ((index, name) in default.withIndex()) {
+            if (name in cleaned) continue
+            // Insert after the nearest preceding default already present.
+            var insertAt = 0
+            for (prev in default.subList(0, index)) {
+                val at = cleaned.indexOf(prev)
+                if (at >= insertAt) insertAt = at + 1
+            }
+            cleaned.add(insertAt, name)
+        }
+        return cleaned
     }
 
     // Pure check (no android.net.Uri) so poisoned-matrix logic tests run
@@ -285,7 +308,10 @@ object PrefsSanitizer {
     fun sanitize(context: Context) {
         val app = context.applicationContext
         sanitize(app.getSharedPreferences("trackit_prefs", Context.MODE_PRIVATE))
-        for (name in listOf("trackit_ratings", "trackit_moctale", "trackit_metadata")) {
+        for (name in listOf(
+            "trackit_ratings", "trackit_moctale", "trackit_metadata",
+            "trackit_availability", "trackit_boxoffice", "trackit_franchise",
+        )) {
             runCatching {
                 val p = app.getSharedPreferences(name, Context.MODE_PRIVATE)
                 val bad = p.all.filterValues { it !is String }.keys
