@@ -107,7 +107,6 @@ class Store(context: Context) {
      */
     fun inProgressShows(sort: WatchingSort = watchingSort): List<MediaItem> {
         val dropped = droppedKeySet
-        val now = java.time.OffsetDateTime.now()
         val behind = watchedShows.filter { show ->
             // Started (plays or exact progress), not dropped, aired
             // unwatched episodes remain. A future next-episode date only

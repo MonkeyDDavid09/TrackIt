@@ -115,8 +115,10 @@ fun DetailScreen(
 
     var moctale by remember(initial.key) { mutableStateOf(seededMoctale) }
     var moctaleDone by remember(initial.key) { mutableStateOf(seededMoctale != null) }
-    LaunchedEffect(item.key) {
+    LaunchedEffect(item.key, item.imdb) {
         // Ratings + Moctale in parallel with the rest of the page.
+        // Keyed on imdb too: if the library item lacked an IMDb id, the
+        // fresh detail copy supplies it and ratings then load.
         launch {
             if (external == null) {
                 ratingsLoading = true
