@@ -174,11 +174,13 @@ private fun pctValue(raw: String): Int =
  *  string lives in an aria-label / RSC script payload, which the
  *  old tag/script stripping destroyed. That is why NO item loaded. */
 fun parseMoctaleSnippet(snippet: String, url: String): MoctaleMeter? {
-    val t = snippet.replace("\\u003c", "<").replace("\\\"", "\"")
+    val t = snippet.replace("\\u003c", "<").replace("\\u003e", ">")
+        .replace("\\u0026", "&").replace("\\/", "/")
+        .replace("\\\"", "\"")
         .replace("&lt;", "<").replace("&amp;", "&")
     if (!t.contains("Moctale Meter", ignoreCase = true)) return null
     fun cat(label: String): Int? = Regex(
-        label + "[^0-9<]{0,4}(<1|\\d+)\\s*%", RegexOption.IGNORE_CASE,
+        label + "[^0-9<]{0,10}(<1|\\d+)\\s*%", RegexOption.IGNORE_CASE,
     ).find(t)?.groupValues?.get(1)?.let { pctValue(it) }
     val perfection = cat("Perfection") ?: return null
     val goForIt = cat("Go for it") ?: return null
@@ -189,7 +191,15 @@ fun parseMoctaleSnippet(snippet: String, url: String): MoctaleMeter? {
         .find(t)
     val votesFor = votes?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull() ?: 0
     val votesTotal = votes?.groupValues?.get(2)?.replace(",", "")?.toIntOrNull() ?: 0
-    if (votesTotal <= 0) return null
+    // Alpha15: votes are NOT required for a breakdown. Some pages
+    // render the four categories before/without the "x/y Votes"
+    // string in the extracted snippet; requiring votes made the
+    // parser reject a real breakdown and fall back to the JSON-LD
+    // headline ("97% on Moctale, breakdown unavailable" — Iron Man 2).
+    // Accept when categories sum to ~100 ( <1% counts as 0 ).
+    val sum = listOf(perfection, goForIt, timepass, skip)
+        .sumOf { it.coerceAtLeast(0) }
+    if (votesTotal <= 0 && sum !in 90..110) return null
     return MoctaleMeter(perfection, goForIt, timepass, skip, votesFor, votesTotal, url)
 }
 
@@ -200,7 +210,7 @@ fun parseMoctaleMeter(html: String, url: String): MoctaleMeter? {
     while (true) {
         val at = html.indexOf("Moctale Meter", idx, ignoreCase = true)
         if (at < 0) break
-        val snippet = html.substring(at, minOf(html.length, at + 500))
+        val snippet = html.substring(at, minOf(html.length, at + 900))
         parseMoctaleSnippet(snippet, url)?.let { return it }
         idx = at + 12
     }
@@ -218,7 +228,7 @@ fun parseMoctaleMeter(html: String, url: String): MoctaleMeter? {
     val at = text.indexOf("Moctale Meter", ignoreCase = true)
     if (at < 0) return null
     return parseMoctaleSnippet(
-        text.substring(at, minOf(text.length, at + 500)), url,
+        text.substring(at, minOf(text.length, at + 900)), url,
     )
 }
 
@@ -321,7 +331,10 @@ object MoctaleFetcher {
                 val o = JsonParser.parseString(raw).asJsonObject
                 val age = System.currentTimeMillis() - o.l("ts")
                 cachedValidatedUrl = o.s("url")
-                if ((o.has("perfection") || o.has("singleScore")) &&
+                // Alpha15: a cached headline-only result must NOT
+                // stick for 7 days — refetch for the breakdown.
+                if (o.has("perfection") && o.i("perfection") + o.i("goForIt") +
+                    o.i("timepass") + o.i("skip") > 0 &&
                     age < POSITIVE_CACHE_MS
                 ) {
                     return MoctaleMeter(
@@ -332,7 +345,7 @@ object MoctaleFetcher {
                     )
                 }
                 if (!o.has("perfection") && !o.has("singleScore") &&
-                    age < NEGATIVE_CACHE_MS && o.i("v") >= 14
+                    age < NEGATIVE_CACHE_MS && o.i("v") >= 15
                 ) return null
             }
         }
@@ -350,7 +363,8 @@ object MoctaleFetcher {
         if (probe != null && moctalePageMatches(probe, item)) {
             validatedUrl = candidates.first()
             meter = parseMoctaleMeter(probe, candidates.first())
-                ?: parseMoctaleSingleScore(probe, candidates.first())
+            // Headline-only from direct fetch: keep hunting breakdown
+            // in the WebView; single score is last resort only.
         }
         if (meter == null) {
             meter = fetchViaWebView(context, item, candidates)
@@ -358,7 +372,7 @@ object MoctaleFetcher {
         }
         val o = JsonObject().apply {
             addProperty("ts", System.currentTimeMillis())
-            addProperty("v", 14)
+            addProperty("v", 15)
             (meter?.url ?: validatedUrl)?.let { addProperty("url", it) }
             meter?.let {
                 addProperty("perfection", it.perfection)
@@ -409,6 +423,7 @@ object MoctaleFetcher {
             var candidateIdx = 0
             var searched = false
             var realPagePolls = 0
+            var pendingSingle: MoctaleMeter? = null
             var currentUrl = candidates.firstOrNull() ?: return@suspendCancellableCoroutine
 
             fun finish(meter: MoctaleMeter?) {
@@ -431,7 +446,7 @@ object MoctaleFetcher {
                 candidateIdx++
                 realPagePolls = 0
                 if (candidateIdx >= minOf(candidates.size, 4)) {
-                    finish(null); return
+                    finish(pendingSingle); return
                 }
                 currentUrl = candidates[candidateIdx]
                 webView?.loadUrl(currentUrl)
@@ -442,20 +457,23 @@ object MoctaleFetcher {
                 if (finished) return
                 val js = "(function(){var out={url:location.href," +
                     "title:document.title||'',labels:[],ld:[],snips:[],links:[]};" +
-                    "document.querySelectorAll('[aria-label*=\"Moctale Meter\" i]," +
-                    "[title*=\"Moctale Meter\" i]')" +
-                    ".forEach(function(e){out.labels.push(" +
-                    "e.getAttribute('aria-label')||e.getAttribute('title')||'');});" +
+                    "document.querySelectorAll('[aria-label],[title]')" +
+                    ".forEach(function(e){var v=e.getAttribute('aria-label')||" +
+                    "e.getAttribute('title')||'';" +
+                    "if(/Moctale Meter|Perfection/i.test(v))out.labels.push(v);});" +
                     "document.querySelectorAll('script[type=\"application/ld+json\"]')" +
                     ".forEach(function(s){out.ld.push(s.textContent.slice(0,2500));});" +
-                    "var t=document.body?document.body.textContent:'';" +
-                    "var i=t.indexOf('Moctale Meter');" +
-                    "if(i>=0)out.snips.push(t.slice(i,i+400));" +
-                    "document.querySelectorAll('script').forEach(function(s){" +
-                    "var j=s.textContent.indexOf('Moctale Meter');" +
-                    "if(j>=0)out.snips.push(s.textContent.slice(Math.max(0,j-30),j+400));});" +
+                    "function grab(t){var i=0;while(out.snips.length<24){" +
+                    "var j=t.indexOf('Moctale Meter',i);if(j<0)break;" +
+                    "out.snips.push(t.slice(Math.max(0,j-30),j+700));i=j+12;}" +
+                    "var k=t.indexOf('Perfection');" +
+                    "if(k>=0)out.snips.push('Moctale Meter '+t.slice(k,k+500));}" +
+                    "grab(document.body?document.body.textContent:'');" +
+                    "document.querySelectorAll('script')" +
+                    ".forEach(function(s){grab(s.textContent);});" +
                     "document.querySelectorAll('a[href*=\"/content/\"]')" +
                     ".forEach(function(a){out.links.push(a.getAttribute('href'));});" +
+                    "var t=document.body?document.body.textContent:'';" +
                     "out.head=t.slice(0,1500);return JSON.stringify(out);})()"
                 runCatching {
                     wv.evaluateJavascript(js) { raw ->
@@ -489,12 +507,17 @@ object MoctaleFetcher {
                                 meter = parseMoctaleSnippet(snip, pageUrl)
                                 if (meter != null) break
                             }
-                            if (meter == null) {
+                            if (meter == null && pendingSingle == null) {
+                                // Headline only so far: remember it but
+                                // KEEP POLLING for the breakdown —
+                                // alpha14 finished here on first poll,
+                                // so breakdown never loaded (Iron Man 2).
                                 for (ld in payload.arr("ld")) {
                                     val ldText = runCatching { ld.asString }
                                         .getOrNull() ?: continue
-                                    meter = parseMoctaleSingleScore(ldText, pageUrl)
-                                    if (meter != null) break
+                                    pendingSingle =
+                                        parseMoctaleSingleScore(ldText, pageUrl)
+                                    if (pendingSingle != null) break
                                 }
                             }
                         }
@@ -518,9 +541,13 @@ object MoctaleFetcher {
                             else -> {
                                 realPagePolls++
                                 when {
-                                    // Page still rendering meter.
-                                    realPagePolls < 5 ->
+                                    // Breakdown may render after the
+                                    // headline: poll ~18s on a real page
+                                    // before accepting headline-only.
+                                    realPagePolls < 12 ->
                                         handler.postDelayed({ extract() }, 1500)
+                                    pendingSingle != null && searched ->
+                                        finish(pendingSingle)
                                     // Wrong slug / no meter: search in
                                     // the cleared WebView once.
                                     !searched -> {
