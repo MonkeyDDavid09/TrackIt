@@ -211,7 +211,7 @@ fun mergeAvailability(jw: Availability?, tmdb: Availability?): Availability? {
 }
 
 object TmdbFetcher {
-    private val http = OkHttpClient.Builder()
+    private val http = OkHttpClient.Builder().dispatcher(okhttp3.Dispatcher().apply { maxRequests = 24; maxRequestsPerHost = 6 })
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS).build()
     private const val CACHE_MS = 24 * 60 * 60 * 1000L
