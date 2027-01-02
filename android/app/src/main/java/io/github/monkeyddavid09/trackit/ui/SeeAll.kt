@@ -182,7 +182,7 @@ fun SeeAllScreen(
                     )
                 }
                 LazyColumn(contentPadding = PaddingValues(bottom = 120.dp)) {
-                    items(store.history, key = { it.watchedAt + it.traktId + (it.episode ?: 0) + it.title }) { h ->
+                    items(store.history, contentType = { "history" }, key = { it.watchedAt + it.traktId + (it.episode ?: 0) + it.title }) { h ->
                         Row(
                             Modifier.fillMaxWidth().clickable {
                                 store.findItem(if (h.type == "movie") "movie" else "show", h.traktId)
@@ -270,7 +270,7 @@ fun SeeAllScreen(
                     }
                 } else {
                     LazyColumn(contentPadding = PaddingValues(bottom = 120.dp)) {
-                        items(sorted, key = { it.key }) { item ->
+                        items(sorted, key = { it.key }, contentType = { "media" }) { item ->
                             MediaListRow(
                                 store, item,
                                 subtitle = listOfNotNull(
