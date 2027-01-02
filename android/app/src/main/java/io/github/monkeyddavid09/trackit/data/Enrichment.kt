@@ -43,7 +43,13 @@ private const val UA = "TrackIt/2.0 (Android; https://github.com/MonkeyDDavid09/
 
 private suspend fun httpText(
     url: String, postJson: String? = null, browserUa: Boolean = false,
+    timeoutSec: Long = 0,
 ): String? = withContext(Dispatchers.IO) {
+    val client = if (timeoutSec > 0) {
+        enrichHttp.newBuilder()
+            .connectTimeout(timeoutSec, TimeUnit.SECONDS)
+            .readTimeout(timeoutSec, TimeUnit.SECONDS).build()
+    } else enrichHttp
     // Alpha14: retry 429/5xx (Wikimedia rate-limits bursts; alpha13
     // single-shot fetches silently returned null -> "no box office").
     var result: String? = null
@@ -63,7 +69,7 @@ private suspend fun httpText(
             if (postJson != null) {
                 b.post(postJson.toRequestBody("application/json".toMediaType()))
             }
-            enrichHttp.newCall(b.build()).execute().use { resp ->
+            client.newCall(b.build()).execute().use { resp ->
                 resp.code to if (resp.isSuccessful) {
                     resp.body?.string()?.takeIf { it.isNotBlank() }
                 } else null
@@ -741,20 +747,37 @@ object BoxOfficeFetcher {
         note = o.s("note"),
     )
 
-    suspend fun fetch(context: Context, item: MediaItem): BoxOffice? =
-        guardedSection(context, "box-office") { fetchInternal(context, item) }
+    suspend fun fetch(
+        context: Context, item: MediaItem,
+        onPartial: (BoxOffice) -> Unit = {},
+    ): BoxOffice? =
+        guardedSection(context, "box-office") {
+            fetchInternal(context, item, onPartial)
+        }
 
-    private suspend fun fetchInternal(context: Context, item: MediaItem): BoxOffice? {
+    private suspend fun fetchInternal(
+        context: Context, item: MediaItem,
+        onPartial: (BoxOffice) -> Unit = {},
+    ): BoxOffice? {
         if (item.isShow) return null // movies only; section hides for shows
         val imdb = item.imdb?.takeIf { it.startsWith("tt") }
-        // v13 key busts alpha11/12 negative caches (Doomsday/Ramayana
+        // v15 key busts alpha13/14 caches (empty/note-only results
+        // stuck while sources were failing; Iron Man 2 showed nothing)
         // were fetched before figures existed and stayed hidden).
-        val key = "movie:v14:" + (imdb ?: "${item.title}:${item.year}")
+        val key = "movie:v15:" + (imdb ?: "${item.title}:${item.year}")
         EnrichCache.read(context, "trackit_boxoffice", key)?.o("data")?.let {
             return fromJson(it)
         }
-        val qid = imdb?.let { wikidataQidForImdb(it) }
-        val entity = qid?.let { wikidataEntities(listOf(it))[it] }
+        var anySourceResponded = false
+        val (entity, searchedTitle) = coroutineScope {
+            val entityDeferred = async {
+                val qid = imdb?.let { wikidataQidForImdb(it) }
+                qid?.let { wikidataEntities(listOf(it))[it] }
+            }
+            val titleDeferred = async { wikipediaTitleFor(item) }
+            entityDeferred.await() to titleDeferred.await()
+        }
+        if (entity != null) anySourceResponded = true
         var budget: MoneyFigure? = null
         var gross: MoneyFigure? = null
         var budgetSource: String? = null
@@ -762,14 +785,13 @@ object BoxOfficeFetcher {
         // Wikipedia infobox primary. Title from Wikidata sitelink,
         // else Wikipedia search by title+year (Ramayana variants:
         // "Ramayana: Part 1" / "Ramayana (2026 film)").
-        var wikiTitle = entity.o("sitelinks").o("enwiki").s("title")
-        if (wikiTitle.isNullOrBlank()) {
-            wikiTitle = wikipediaTitleFor(item)
-        }
+        val wikiTitle = entity.o("sitelinks").o("enwiki").s("title")
+            ?.takeIf { it.isNotBlank() } ?: searchedTitle
         if (!wikiTitle.isNullOrBlank()) {
             val url = "https://en.wikipedia.org/w/api.php?action=parse" +
                 "&page=${enc(wikiTitle)}&prop=wikitext&section=0&format=json"
             val wikitext = httpJson(url).o("parse").o("wikitext").s("*")
+            if (!wikitext.isNullOrBlank()) anySourceResponded = true
             val (b, g) = parseInfobox(wikitext)
             if (b != null) { budget = b; budgetSource = "Wikipedia" }
             if (g != null) { gross = g; grossSource = "Wikipedia" }
@@ -794,13 +816,23 @@ object BoxOfficeFetcher {
             entity.claims("P495").any { it.claimEntityId() == "Q668" }
         var indiaNet: MoneyFigure? = null
         var opening: MoneyFigure? = null
+        // Alpha15: publish Wikipedia/Wikidata figures NOW. Alpha14
+        // rendered no section at all until Sacnilk (slowest source,
+        // 4 candidates x retries on Jio) also finished — on device
+        // that read as "no box office data" (Iron Man 2).
+        if (budget != null || gross != null) {
+            onPartial(BoxOffice(
+                budget, gross, null, null, grossSource, budgetSource, null,
+            ))
+        }
         // Alpha14: candidates in parallel (sequential 30s timeouts
         // stacked past the user's patience on Jio data).
         val sacnilkResults = coroutineScope {
             sacnilkCandidates(item).take(4).map { candidate ->
-                async { parseSacnilk(httpText(candidate, browserUa = true), item) }
+                async { parseSacnilk(httpText(candidate, browserUa = true, timeoutSec = 8), item) }
             }.map { it.await() }
         }
+        if (sacnilkResults.any { it != null }) anySourceResponded = true
         for (figures in sacnilkResults) {
             if (figures != null) {
                 if (indianOrigin && figures.worldwide != null) {
@@ -822,12 +854,15 @@ object BoxOfficeFetcher {
         val result = BoxOffice(
             budget, gross, indiaNet, opening, grossSource, budgetSource, note,
         )
-        EnrichCache.write(
-            context, "trackit_boxoffice", key, toJson(result),
-            // Running films move daily; never cache a week, and an
-            // empty result only briefly so new figures appear.
-            if (result.isEmpty) NEGATIVE_MS else CACHE_MS,
-        )
+        // Alpha15: an empty result when NO source even responded
+        // (network/429) is not cached — next open retries instead
+        // of showing the note for 6 hours.
+        if (!result.isEmpty || anySourceResponded) {
+            EnrichCache.write(
+                context, "trackit_boxoffice", key, toJson(result),
+                if (result.isEmpty) NEGATIVE_MS else CACHE_MS,
+            )
+        }
         // Never hide the section silently for a movie.
         return result
     }
