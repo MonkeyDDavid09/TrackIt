@@ -90,6 +90,8 @@ sealed interface Screen {
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Alpha12: record any crash for Settings > Support diagnosis.
+        io.github.monkeyddavid09.trackit.data.CrashLog.install(this)
         // Alpha10: repair poisoned alpha9 prefs before anything reads them.
         io.github.monkeyddavid09.trackit.data.PrefsSanitizer.sanitize(this)
         super.onCreate(savedInstanceState)
