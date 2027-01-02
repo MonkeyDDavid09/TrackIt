@@ -87,6 +87,9 @@ import io.github.monkeyddavid09.trackit.data.moctaleSearchUrl
 import io.github.monkeyddavid09.trackit.data.PersonItem
 import io.github.monkeyddavid09.trackit.data.SeasonItem
 import io.github.monkeyddavid09.trackit.data.Store
+import io.github.monkeyddavid09.trackit.data.TmdbDetail
+import io.github.monkeyddavid09.trackit.data.TmdbFetcher
+import io.github.monkeyddavid09.trackit.data.mergeAvailability
 import io.github.monkeyddavid09.trackit.data.arr
 import io.github.monkeyddavid09.trackit.data.d
 import io.github.monkeyddavid09.trackit.data.i
@@ -175,6 +178,7 @@ fun DetailScreen(
     }
     var detailRefreshing by remember(initial.key) { mutableStateOf(false) }
     var franchise by remember(initial.key) { mutableStateOf(seededFranchise) }
+    var tmdb by remember(initial.key) { mutableStateOf<TmdbDetail?>(null) }
     var filler by remember(initial.key) { mutableStateOf(seededFiller) }
     val detailScope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(item.key, item.imdb) {
@@ -201,7 +205,65 @@ fun DetailScreen(
             if (availability == null) {
                 availability = AvailabilityFetcher.fetch(context, item, store.region)
             }
+            availability = mergeAvailability(availability, tmdb?.providers)
             availabilityDone = true
+        }
+        // Alpha18 TMDB primary metadata; failure -> existing sources.
+        safeLaunch(context, "detail") {
+            val detail = TmdbFetcher.fetchDetail(context, item, store.region)
+            if (detail != null) {
+                tmdb = detail
+                if (!store.useTraktMetadata) {
+                    val updated = item.copy(
+                        overview = detail.overview.ifBlank { item.overview },
+                        genres = detail.genres.ifEmpty { item.genres },
+                        runtime = if (detail.runtimeMin > 0) detail.runtimeMin else item.runtime,
+                        status = detail.status.ifBlank { item.status ?: "" },
+                        tmdb = detail.tmdbId,
+                        imdb = item.imdb ?: detail.imdbId,
+                    )
+                    updated.poster = detail.poster ?: item.poster
+                    updated.fanart = detail.backdrop ?: item.fanart
+                    updated.logo = detail.logo ?: item.logo
+                    updated.thumb = item.thumb
+                    updated.userRating = item.userRating
+                    updated.watched = item.watched; updated.plays = item.plays
+                    updated.lastWatchedAt = item.lastWatchedAt
+                    updated.watchedEps = item.watchedEps; updated.totalEps = item.totalEps
+                    updated.seasonProgress = item.seasonProgress
+                    updated.nextSeason = item.nextSeason; updated.nextEpisode = item.nextEpisode
+                    updated.nextTitle = item.nextTitle; updated.nextAired = item.nextAired
+                    updated.completedEps = item.completedEps
+                    updated.progressLoaded = item.progressLoaded
+                    updated.favorite = item.favorite
+                    item = updated
+                }
+                if (detail.cast.isNotEmpty()) {
+                    cast.clear(); cast.addAll(detail.cast); castLoading = false
+                }
+                if (detail.related.isNotEmpty() && related.isEmpty()) {
+                    related.addAll(detail.related)
+                }
+                availability = mergeAvailability(availability, detail.providers)
+                if (item.isShow && detail.seasons.isNotEmpty() && seasons.isEmpty()) {
+                    seasons.addAll(detail.seasons
+                        .filter { store.showSpecials || it.number > 0 }
+                        .sortedByDescending { it.number })
+                    seasonsLoading = false
+                }
+                // Collection membership as franchise fallback only.
+                if (franchise == null && detail.collectionId != null) {
+                    val members = TmdbFetcher.fetchCollection(context, detail.collectionId)
+                    if (!members.isNullOrEmpty() && members.size >= 2) {
+                        franchise = Franchise(listOf(
+                            io.github.monkeyddavid09.trackit.data.FranchiseRail(
+                                name = detail.collectionName ?: "Collection",
+                                members = members, source = "TMDB",
+                            )
+                        ))
+                    }
+                }
+            }
         }
         safeLaunch(context, "detail") {
             if (!item.isShow && !boxOfficeDone) {
@@ -332,17 +394,20 @@ fun DetailScreen(
                     traktId = person.o("ids").l("trakt"),
                 ))
             }
-            cast.clear(); cast.addAll(parsed)
+            if (tmdb?.cast.isNullOrEmpty() && parsed.isNotEmpty()) {
+                cast.clear(); cast.addAll(parsed)
+            }
             castLoading = false
         }
         safeLaunch(context, "detail") {
             val rel = (store.cachedTrakt(
                 "/$kind/${item.traktId}/related?extended=full,images&limit=20"
             ) as? com.google.gson.JsonArray)?.toList() ?: emptyList()
-            related.clear()
+            if (related.isEmpty()) {
             related.addAll(rel.mapNotNull { el ->
                 (el as? JsonObject)?.let { parseMedia(item.type, it) }
             })
+            }
         }
         if (item.isShow) {
             safeLaunch(context, "detail") { store.fetchProgress(item) }
@@ -352,8 +417,7 @@ fun DetailScreen(
                 val sArr = (store.cachedTrakt(
                     "/shows/${item.traktId}/seasons?extended=full,images"
                 ) as? com.google.gson.JsonArray)?.toList() ?: emptyList()
-                seasons.clear()
-                seasons.addAll(sArr.mapNotNull { el ->
+                val traktSeasons = sArr.mapNotNull { el ->
                     val o = el as? JsonObject ?: return@mapNotNull null
                     val num = o.i("number")
                     SeasonItem(
@@ -364,7 +428,24 @@ fun DetailScreen(
                         overview = o.s("overview") ?: "",
                     )
                 }.filter { store.showSpecials || it.number > 0 }
-                    .sortedByDescending { it.number })
+                // TMDB seasons primary (posters/overviews); Trakt aired
+                // counts merged in. Either source alone still paints.
+                val tmdbSeasons = tmdb?.seasons.orEmpty()
+                    .filter { store.showSpecials || it.number > 0 }
+                val merged = if (tmdbSeasons.isNotEmpty()) {
+                    tmdbSeasons.map { ts ->
+                        val tr = traktSeasons.firstOrNull { it.number == ts.number }
+                        ts.copy(
+                            airedEpisodes = tr?.airedEpisodes?.takeIf { it > 0 }
+                                ?: ts.episodeCount,
+                            rating = if (ts.rating > 0) ts.rating else tr?.rating ?: 0.0,
+                        )
+                    }
+                } else traktSeasons
+                if (merged.isNotEmpty()) {
+                    seasons.clear()
+                    seasons.addAll(merged.sortedByDescending { it.number })
+                }
                 seasonsLoading = false
             }
         }
@@ -378,18 +459,28 @@ fun DetailScreen(
         val eps = io.github.monkeyddavid09.trackit.data.guardedSection(context, "episodes") {
             store.seasonEpisodes(item.traktId, sn)
         } ?: return@LaunchedEffect
+        val tmdbEps = TmdbFetcher.fetchSeasonEpisodes(context, item, sn)
+            .orEmpty().associateBy { it.number }
         season.episodes = eps.mapNotNull { eEl ->
             val e = eEl as? JsonObject ?: return@mapNotNull null
             EpisodeItem(
                 season = e.i("season").takeIf { it >= 0 } ?: sn,
                 number = e.i("number"),
-                title = e.s("title") ?: "", overview = e.s("overview") ?: "",
+                title = e.s("title")?.takeIf { it.isNotBlank() } ?: tmdbEps[e.i("number")]?.title ?: "",
+                overview = e.s("overview")?.takeIf { it.isNotBlank() } ?: tmdbEps[e.i("number")]?.overview ?: "",
                 rating = e.d("rating"), firstAired = e.s("first_aired"),
-                runtime = e.i("runtime"),
-                thumb = parseImages(e, "screenshot"),
+                runtime = e.i("runtime").takeIf { it > 0 }
+                    ?: tmdbEps[e.i("number")]?.runtime ?: 0,
+                thumb = tmdbEps[e.i("number")]?.thumb
+                    ?: parseImages(e, "screenshot"),
                 watched = "${e.i("season")}:${e.i("number")}" in item.completedEps,
                 traktId = e.o("ids").l("trakt"),
             )
+        }
+        if (season.episodes.isEmpty() && tmdbEps.isNotEmpty()) {
+            season.episodes = tmdbEps.values.sortedBy { it.number }.map { ep ->
+                ep.copy(watched = "${ep.season}:${ep.number}" in item.completedEps)
+            }
         }
         episodesLoaded.add(sn)
     }
@@ -454,7 +545,7 @@ fun DetailScreen(
                     Modifier.padding(top = 48.dp, start = 16.dp).size(52.dp)
                         .clip(CircleShape).clickable { onBack() }
                 )
-                if (!item.trailer.isNullOrBlank()) {
+                if (!item.trailer.isNullOrBlank() || tmdb?.videos?.isNotEmpty() == true) {
                     Row(
                         Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 18.dp)
                             .clip(RoundedCornerShape(999.dp))
@@ -917,6 +1008,36 @@ fun DetailScreen(
                         maxLines = if (synopsisExpanded) Int.MAX_VALUE else 4,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    tmdb?.tagline?.takeIf { it.isNotBlank() }?.let { tag ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "\u201C$tag\u201D", color = C.Muted, fontSize = 13.sp,
+                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                        )
+                    }
+                    tmdb?.let { d ->
+                        val facts = listOfNotNull(
+                            d.status.takeIf { it.isNotBlank() }?.let { "Status: $it" },
+                            d.companies.take(3).joinToString(", ")
+                                .takeIf { it.isNotBlank() }?.let { "Studios: $it" },
+                            d.countries.joinToString(", ")
+                                .takeIf { it.isNotBlank() }?.let { "Countries: $it" },
+                            d.languages.take(4).joinToString(", ")
+                                .takeIf { it.isNotBlank() }?.let { "Languages: $it" },
+                            d.keywords.take(8).joinToString(" · ")
+                                .takeIf { it.isNotBlank() },
+                        )
+                        if (facts.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            facts.forEach { line ->
+                                Text(line, color = C.Muted, fontSize = 12.sp, lineHeight = 16.sp)
+                            }
+                            Text(
+                                "Data from TMDB", color = C.Muted2, fontSize = 11.sp,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                    }
                     Text(
                         if (synopsisExpanded) "Less" else "More",
                         color = C.Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
@@ -1192,7 +1313,7 @@ fun DetailScreen(
                 }
                 "Release Dates" -> {
         // Release dates (movie)
-        if (!item.isShow && item.released != null) {
+        if (!item.isShow && (item.released != null || tmdb?.releases?.isNotEmpty() == true)) {
             item {
                 SectionTitle("Release Dates", modifier = Modifier.padding(horizontal = 16.dp))
                 Spacer(Modifier.height(14.dp))
@@ -1201,7 +1322,26 @@ fun DetailScreen(
                         .clip(RoundedCornerShape(18.dp)).background(C.Card)
                         .padding(horizontal = 18.dp, vertical = 6.dp),
                 ) {
-                    ReleaseRow("In theaters", item.country, fmtDate(item.released))
+                    val tmdbReleases = tmdb?.releases.orEmpty()
+                        .filter { it.type in 1..6 }
+                        .distinctBy { it.country to it.date }
+                        .sortedWith(compareBy(
+                            { if (it.country == "IN") 0 else if (it.country == "US") 1 else 2 },
+                            { it.date },
+                        )).take(8)
+                    if (tmdbReleases.isNotEmpty()) {
+                        tmdbReleases.forEach { r ->
+                            ReleaseRow(
+                                when (r.type) {
+                                    1 -> "Premiere"; 2 -> "Limited"; 3 -> "In theaters"
+                                    4 -> "Digital"; 5 -> "Physical"; else -> "TV"
+                                } + if (r.certification.isNotBlank()) " · ${r.certification}" else "",
+                                r.country, fmtDate(r.date),
+                            )
+                        }
+                    } else if (item.released != null) {
+                        ReleaseRow("In theaters", item.country, fmtDate(item.released))
+                    }
                 }
                 Spacer(Modifier.height(26.dp))
             }
@@ -1261,7 +1401,12 @@ fun DetailScreen(
                 "More like this" -> {
         // More like this
         if (related.isNotEmpty()) {
-            item { PosterRail(store, "More like this", related, onOpen) }
+            item {
+                PosterRail(store, "More like this", related, onOpen = { candidate ->
+                    if (candidate.traktId > 0) onOpen(candidate)
+                    else detailScope.launch { onOpen(store.resolveTmdbItem(candidate)) }
+                })
+            }
         }
                 }
                 "Videos" -> {
@@ -1271,11 +1416,51 @@ fun DetailScreen(
                 Spacer(Modifier.height(24.dp))
                 SectionTitle("Videos", modifier = Modifier.padding(horizontal = 16.dp))
                 Spacer(Modifier.height(14.dp))
+                val tmdbVideos = tmdb?.videos.orEmpty().take(10)
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    item {
+                    if (tmdbVideos.isNotEmpty()) {
+                        items(tmdbVideos, key = { it.key }) { video ->
+                            Column(Modifier.width(272.dp)) {
+                                Box(
+                                    Modifier.width(272.dp).height(153.dp)
+                                        .clip(RoundedCornerShape(14.dp)).clickable {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(video.url))
+                                                )
+                                            }
+                                        }
+                                ) {
+                                    Poster(
+                                        video.thumb ?: item.fanart ?: item.poster,
+                                        Modifier.fillMaxSize(), radius = 14,
+                                    )
+                                    Box(
+                                        Modifier.align(Alignment.Center).size(56.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.55f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.PlayArrow, null, tint = Color.White,
+                                            modifier = Modifier.size(32.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    video.name, color = C.Text, fontSize = 13.sp,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                )
+                                if (video.type.isNotBlank()) {
+                                    Text(video.type, color = C.Muted, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    } else item {
                         Box(
                             Modifier.width(272.dp).height(153.dp)
                                 .clip(RoundedCornerShape(14.dp)).clickable {
@@ -1328,15 +1513,18 @@ fun DetailScreen(
                 }
             }
             Spacer(Modifier.height(14.dp))
+            val tmdbImgs = if (imageTab == 0) tmdb?.backdrops.orEmpty()
+                else tmdb?.posters.orEmpty()
             val img = if (imageTab == 0) item.fanart else item.poster
-            if (img != null) {
+            val gallery = tmdbImgs.ifEmpty { listOfNotNull(img) }
+            if (gallery.isNotEmpty()) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    item {
+                    items(gallery, key = { it }) { url ->
                         Poster(
-                            img,
+                            url,
                             Modifier.width(if (imageTab == 0) 272.dp else 118.dp)
                                 .height(if (imageTab == 0) 153.dp else 177.dp),
                             radius = 14,
