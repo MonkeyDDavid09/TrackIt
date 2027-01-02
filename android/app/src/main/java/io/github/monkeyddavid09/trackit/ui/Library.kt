@@ -7,6 +7,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -336,6 +338,7 @@ fun LibraryScreen(
     }
     val top = if (topLabel == "Movies") 0 else 1
     var showTab by remember { mutableStateOf(initialShowTab) }
+    val swipeAccum = remember { floatArrayOf(0f) } // non-state: no recompose per drag event
     var movieTab by remember { mutableStateOf(0) }
     val showTabs = store.progressTabOrder
     val movieTabs = store.progressTabOrder.filter { it != "Watching" }
@@ -371,18 +374,34 @@ fun LibraryScreen(
             Spacer(Modifier.height(6.dp))
             }
 
-            AnimatedContent(
-                targetState = topLabel to if (top == 1) showTabs.getOrElse(showTab) { "Watching" }
-                    else movieTabs.getOrElse(movieTab) { "Watchlist" },
-                // Alpha18: slide both-ways ghosted/overlapped pages
-                // mid-swipe; crossfade on solid bg, clipped.
-                transitionSpec = {
-                    fadeIn(tween(180)) togetherWith fadeOut(tween(120))
-                },
-                modifier = Modifier.fillMaxSize().background(C.Bg)
-                    .clipToBounds(),
-                label = "library",
-            ) { (t, tab) ->
+            // Alpha19 perf: AnimatedContent composed BOTH tab pages
+            // during every switch (606-row Watched + Watching), so taps
+            // felt dead. Direct switch = instant; horizontal swipe
+            // moves between sub-tabs.
+            val tab = if (top == 1) showTabs.getOrElse(showTab) { "Watching" }
+                else movieTabs.getOrElse(movieTab) { "Watchlist" }
+            val t = topLabel
+            Box(
+                Modifier.fillMaxSize().background(C.Bg).clipToBounds()
+                    .pointerInput(top) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = { swipeAccum[0] = 0f },
+                            onDragCancel = { swipeAccum[0] = 0f },
+                            onHorizontalDrag = { _, drag ->
+                        swipeAccum[0] += drag
+                        if (swipeAccum[0] < -90f) {
+                            swipeAccum[0] = 0f
+                            if (top == 1) showTab = (showTab + 1).coerceAtMost(showTabs.lastIndex)
+                            else movieTab = (movieTab + 1).coerceAtMost(movieTabs.lastIndex)
+                        } else if (swipeAccum[0] > 90f) {
+                            swipeAccum[0] = 0f
+                            if (top == 1) showTab = (showTab - 1).coerceAtLeast(0)
+                            else movieTab = (movieTab - 1).coerceAtLeast(0)
+                        }
+                            },
+                        )
+                    }
+            ) {
                 when {
                     t == "Shows" && tab == "Watching" -> WatchingList(store, onOpen, onSearch)
                     t == "Shows" && tab == "Watchlist" -> SimpleList(
@@ -436,7 +455,8 @@ private fun WatchingList(store: Store, onOpen: (MediaItem) -> Unit, onSearch: ()
     // Recompose when progress lands.
     @Suppress("UNUSED_EXPRESSION") store.progressVersion
     // Watching = aired unwatched remaining only; caught-up excluded (alpha6).
-    val inProgress = store.inProgressShows()
+    val inProgress = remember(store.watchedShows.size, store.progressVersion,
+        store.watchingSort, store.droppedKeys) { store.inProgressShows() }
     PullRefresh(store) {
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -493,7 +513,7 @@ private fun SimpleList(
     trailing: (MediaItem) -> String? = { null },
 ) {
     var sort by remember(sortLabel) { mutableStateOf(sortLabel) }
-    val sorted = when (sort) {
+    val sorted = remember(items, items.size, sort, store.ignoreArticles) { when (sort) {
         "Last watched" -> items.sortedByDescending { it.lastWatchedAt ?: "" }
         "Recently added" -> items.sortedByDescending { it.listedAt ?: it.lastUpdatedAt ?: "" }
         "Date dropped" -> items.sortedByDescending { it.droppedAt ?: "" }
@@ -501,7 +521,7 @@ private fun SimpleList(
         "Rating" -> items.sortedByDescending { it.rating }
         "Year" -> items.sortedByDescending { it.year ?: 0 }
         else -> items
-    }
+    } }
     PullRefresh(store) {
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -539,10 +559,10 @@ private fun CalendarList(store: Store, shows: Boolean, onOpen: (MediaItem) -> Un
     var upcoming by remember { mutableStateOf(true) }
     val today = LocalDate.now()
     val entries = if (shows) store.calendarShows else store.calendarMovies
-    val filtered = entries.filter { e ->
+    val filtered = remember(entries, entries.size, upcoming) { entries.filter { e ->
         val d = runCatching { LocalDate.parse(e.date.take(10)) }.getOrNull() ?: return@filter false
         if (upcoming) !d.isBefore(today) else d.isBefore(today)
-    }.let { if (upcoming) it.sortedBy { e -> e.date } else it.sortedByDescending { e -> e.date } }
+    }.let { if (upcoming) it.sortedBy { e -> e.date } else it.sortedByDescending { e -> e.date } } }
 
     fun groupOf(e: CalendarEntry): String {
         val d = runCatching { LocalDate.parse(e.date.take(10)) }.getOrNull() ?: return ""
@@ -558,7 +578,7 @@ private fun CalendarList(store: Store, shows: Boolean, onOpen: (MediaItem) -> Un
             else -> "Earlier"
         }
     }
-    val groups = filtered.groupBy { groupOf(it) }
+    val groups = remember(filtered) { filtered.groupBy { groupOf(it) } }
 
     PullRefresh(store) {
     LazyColumn(
