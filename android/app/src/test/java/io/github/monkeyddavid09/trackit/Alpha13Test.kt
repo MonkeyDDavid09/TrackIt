@@ -207,7 +207,7 @@ class Alpha13Test {
         assertTrue(candidates.any { it.contains("Ramayana_Part_1_2026") })
         assertTrue(candidates.any { it.contains("/Ramayana_2026_") })
         val figures = parseSacnilk(
-            "<html>Avengers: Doomsday worldwide gross ₹600.01 Cr " +
+            "<html>Avengers: Doomsday 2026 worldwide gross ₹600.01 Cr " +
                 "India net, ₹502.95 Cr India gross ₹600.01 Cr " +
                 "Opening day collection ₹126.50 Cr</html>",
             doomsday,
