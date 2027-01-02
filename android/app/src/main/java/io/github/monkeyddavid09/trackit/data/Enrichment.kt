@@ -643,24 +643,48 @@ fun parseWikidataMoney(entity: JsonObject?, prop: String): MoneyFigure? {
     return MoneyFigure(formatMoney(pick.currency, pick.amount), pick.currency, pick.amount)
 }
 
+/** Title variants for box-office lookup (alpha16). Trakt titles
+ *  often carry a subtitle Wikipedia/Sacnilk don't use:
+ *  "Ramayana: Rise of a Legend" is Wikipedia "Ramayana (2026 film)"
+ *  and Sacnilk "Ramayana_Part_1_2026" (both verified live
+ *  2027-01-02). Variants: full, subtitle-drop, Part 1/One/I
+ *  spellings of the base, part-strip. */
+fun boxOfficeTitleVariants(title: String): List<String> {
+    val variants = linkedSetOf<String>()
+    val full = title.trim()
+    variants += full
+    val base = full.substringBefore(":").trim()
+    variants += base
+    // Part-number spellings on full + base ("Part One" <-> "Part 1")
+    for (v in listOf(full, base)) {
+        variants += v.replace(Regex("(?i)\\bpart\\s*(one|i)\\b"), "Part 1")
+        variants += v.replace(Regex("(?i)\\bpart\\s*(two|ii)\\b"), "Part 2")
+        variants += v.replace(Regex("(?i)\\bpart\\s*1\\b"), "Part One")
+        variants += v.replace(Regex("(?i)\\bpart\\s*2\\b"), "Part Two")
+    }
+    // Subtitle-drop + part suffix: Ramayana -> Ramayana Part 1
+    if (base.isNotBlank() && !Regex("(?i)\\bpart\\b").containsMatchIn(base)) {
+        variants += "$base Part 1"
+        variants += "$base Part One"
+    }
+    variants += full.replace(
+        Regex("(?i)[:\\-]?\\s*part\\s*(1|2|one|two|i|ii)\\b"), "",
+    ).trim()
+    variants += full.replace(":", "").trim()
+    return variants.filter { it.isNotBlank() }
+}
+
 /** Sacnilk slug candidates: title variants x with/without year.
- *  "Ramayana: Part 1" -> Ramayana_Part_1, Ramayana; "Avengers:
- *  Doomsday" -> Avengers_Doomsday (Sacnilk page verified live). */
+ *  "Ramayana: Rise of a Legend" -> Ramayana_Part_1_2026 (verified
+ *  live); "Avengers: Doomsday" -> Avengers_Doomsday. */
 fun sacnilkCandidates(item: MediaItem): List<String> {
     fun slug(title: String): String = title
         .replace(Regex("[^A-Za-z0-9 ]"), " ")
         .split(Regex("\\s+")).filter { it.isNotBlank() }
         .joinToString("_") { w -> w.replaceFirstChar { it.uppercase() } }
-    val variants = linkedSetOf<String>()
-    variants += item.title
-    variants += item.title.substringBefore(":").trim()
-    variants += item.title.replace(
-        Regex("(?i)[:\\-]?\\s*part\\s*(1|2|i|ii)\\b"), "",
-    ).trim()
-    variants += item.title.replace(":", "").trim()
     val suffix = "_Box_Office_Collection_Day_Wise_Worldwide"
     val out = mutableListOf<String>()
-    for (variant in variants) {
+    for (variant in boxOfficeTitleVariants(item.title)) {
         val words = slug(variant)
         if (words.isBlank()) continue
         item.year?.let { out += "https://www.sacnilk.com/news/${words}_$it$suffix" }
@@ -687,7 +711,13 @@ fun parseSacnilk(html: String?, item: MediaItem): SacnilkFigures? {
         .replace("&nbsp;", " ").replace("&amp;", "&")
         .replace(Regex("\\s+"), " ")
     val normText = RatingsFetcher.normTitle(text)
-    if (!normText.contains(RatingsFetcher.normTitle(item.title))) return null
+    // Alpha16: Sacnilk page says "Ramayana Part 1", Trakt title is
+    // "Ramayana: Rise of a Legend" — accept any title variant.
+    val titleOk = boxOfficeTitleVariants(item.title).any { variant ->
+        val n = RatingsFetcher.normTitle(variant)
+        n.length >= 4 && normText.contains(n)
+    }
+    if (!titleOk) return null
     // Year guard: Drishyam 2013 must not accept the 2015 Sacnilk page.
     if (item.year != null && !text.contains(item.year.toString())) return null
     fun cr(pattern: String): MoneyFigure? {
@@ -707,6 +737,25 @@ fun parseSacnilk(html: String?, item: MediaItem): SacnilkFigures? {
     )
     return figures.takeIf {
         it.worldwide != null || it.indiaNet != null || it.opening != null
+    }
+}
+
+/** Does a Wikipedia candidate title match this movie? Accepts the
+ *  full title, any variant, or the subtitle-dropped base
+ *  ("Ramayana (2026 film)" for "Ramayana: Rise of a Legend"),
+ *  with a year guard when the candidate carries "(YYYY film)". */
+fun wikipediaTitleMatches(candidate: String, item: MediaItem): Boolean {
+    if (Regex("(?i)soundtrack|marketing|production|encore|list of|disambiguation")
+            .containsMatchIn(candidate)) return false
+    val candYear = Regex("\\((\\d{4})\\s+film\\)").find(candidate)
+        ?.groupValues?.get(1)?.toIntOrNull()
+    if (candYear != null && item.year != null &&
+        kotlin.math.abs(candYear - item.year) > 1) return false
+    val norm = RatingsFetcher.normTitle(candidate.substringBefore("("))
+    if (norm.isBlank()) return false
+    return boxOfficeTitleVariants(item.title).any { variant ->
+        val n = RatingsFetcher.normTitle(variant)
+        n.length >= 4 && (norm == n || norm.startsWith(n))
     }
 }
 
@@ -761,10 +810,10 @@ object BoxOfficeFetcher {
     ): BoxOffice? {
         if (item.isShow) return null // movies only; section hides for shows
         val imdb = item.imdb?.takeIf { it.startsWith("tt") }
-        // v15 key busts alpha13/14 caches (empty/note-only results
+        // v16 key busts alpha15 caches (Ramayana empty-note stuck) (empty/note-only results
         // stuck while sources were failing; Iron Man 2 showed nothing)
         // were fetched before figures existed and stayed hidden).
-        val key = "movie:v15:" + (imdb ?: "${item.title}:${item.year}")
+        val key = "movie:v16:" + (imdb ?: "${item.title}:${item.year}")
         EnrichCache.read(context, "trackit_boxoffice", key)?.o("data")?.let {
             return fromJson(it)
         }
@@ -828,7 +877,7 @@ object BoxOfficeFetcher {
         // Alpha14: candidates in parallel (sequential 30s timeouts
         // stacked past the user's patience on Jio data).
         val sacnilkResults = coroutineScope {
-            sacnilkCandidates(item).take(4).map { candidate ->
+            sacnilkCandidates(item).take(8).map { candidate ->
                 async { parseSacnilk(httpText(candidate, browserUa = true, timeoutSec = 8), item) }
             }.map { it.await() }
         }
@@ -873,22 +922,33 @@ object BoxOfficeFetcher {
         return released > today
     }
 
-    /** Wikipedia article title by search, validated against title. */
+    /** Wikipedia article title by search, validated against title
+     *  variants. Alpha16: "Ramayana: Rise of a Legend" must match
+     *  "Ramayana (2026 film)" — alpha15 required the candidate to
+     *  start with the FULL subtitled title and rejected it. */
     private suspend fun wikipediaTitleFor(item: MediaItem): String? {
-        val query = "${item.title} ${item.year ?: ""} film".trim()
-        val url = "https://en.wikipedia.org/w/api.php?action=query" +
-            "&list=search&srsearch=${enc(query)}&format=json&srlimit=5"
-        val results = httpJson(url).o("query").arr("search")
-            .mapNotNull { (it as? JsonObject)?.s("title") }
-        val wanted = RatingsFetcher.normTitle(item.title)
-        val clean = results.filter { candidate ->
+        val variants = boxOfficeTitleVariants(item.title)
+        val queries = variants.take(4).map {
+            "$it ${item.year ?: ""} film".trim()
+        }.distinct()
+        val results = mutableListOf<String>()
+        for (query in queries) {
+            val url = "https://en.wikipedia.org/w/api.php?action=query" +
+                "&list=search&srsearch=${enc(query)}&format=json&srlimit=5"
+            results += httpJson(url).o("query").arr("search")
+                .mapNotNull { (it as? JsonObject)?.s("title") }
+            if (results.any { wikipediaTitleMatches(it, item) }) break
+        }
+        val clean = results.distinct().filter { candidate ->
             !Regex(
-                "(?i)soundtrack|marketing|production|encore|list of",
+                "(?i)soundtrack|marketing|production|encore|list of|disambiguation",
             ).containsMatchIn(candidate)
         }
-        fun normOf(c: String) = RatingsFetcher.normTitle(c.substringBefore("("))
-        return clean.firstOrNull { normOf(it) == wanted }
-            ?: clean.firstOrNull { normOf(it).startsWith(wanted) }
+        // Exact variant match first, then base-title match.
+        return clean.firstOrNull { candidate ->
+            val norm = RatingsFetcher.normTitle(candidate.substringBefore("("))
+            variants.any { RatingsFetcher.normTitle(it) == norm }
+        } ?: clean.firstOrNull { wikipediaTitleMatches(it, item) }
     }
 
 }
