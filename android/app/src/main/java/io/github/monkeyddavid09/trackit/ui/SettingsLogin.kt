@@ -166,8 +166,8 @@ fun SettingsScreen(
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     val entries = listOf(
-        SettingEntry(Icons.Filled.Sync, "Sync & backup", "Trakt, Simkl, MDBList, WeTrakr, local backup", "sync"),
-        SettingEntry(Icons.Filled.SwapVert, "Import & export", "TV Time, Trakt, Simkl, Letterboxd, IMDb, any file", "import"),
+        SettingEntry(Icons.Filled.Sync, "Sync & backup", "Trakt, local backup", "sync"),
+        SettingEntry(Icons.Filled.SwapVert, "Import & export", "TV Time, Trakt, Letterboxd, IMDb, any file", "import"),
         SettingEntry(Icons.Filled.Palette, "Appearance & display", "Theme, accent color, seasonal themes, display", "appearance"),
         SettingEntry(Icons.Filled.Tune, "Customization", "Default tab, content types, reorder sections", "custom"),
         SettingEntry(Icons.Filled.Public, "Language & region", "Language, region, 24-hour time, anime titles", "language"),
@@ -621,66 +621,6 @@ private fun SyncPage(
         SettingTextRow("Trakt", "Not signed in")
         SettingActionRow("Login with Trakt") { onLogin() }
     }
-    SettingSectionLabel("Simkl")
-    SettingTextRow(
-        if (store.simklConnected) "Simkl — connected" else "Simkl",
-        store.simklStatus,
-    )
-    SettingTextRow(
-        "How Simkl sync works",
-        "Trakt stays your main library. Simkl is additive only: " +
-            "TrackIt uploads your history to Simkl and merges new marks " +
-            "both ways. An empty Simkl can never wipe or replace your " +
-            "Trakt library, and nothing is deleted from Simkl automatically.",
-    )
-    if (store.simklPin != null) {
-        SettingTextRow(
-            "Your Simkl PIN: ${store.simklPin}",
-            "Enter it at simkl.com/pin — TrackIt is waiting for approval.",
-        )
-    }
-    if (!store.simklConnected) {
-        SettingActionRow("Connect Simkl") { store.simklConnect() }
-    } else {
-        store.simklPreview?.let { preview ->
-            SettingTextRow(
-                "First upload preview",
-                "To Simkl: ${preview.moviesToUpload} movies · " +
-                    "${preview.episodesToUpload} episodes · " +
-                    "${preview.ratingsToUpload} ratings · " +
-                    "${preview.watchlistToUpload} watchlist. " +
-                    "Already on Simkl: ${preview.simklMovies} movies · " +
-                    "${preview.simklShows} shows.",
-            )
-        }
-        if (store.simklProgress >= 0f) {
-            SettingTextRow(
-                "Uploading to Simkl… ${(store.simklProgress * 100).toInt()}%",
-                "Direction: TrackIt/Trakt → Simkl. Keep TrackIt open.",
-            )
-        } else {
-            SettingActionRow(
-                if (store.simkl.initialUploadDone) "Upload again (duplicates ignored)"
-                else "Confirm — back up locally & upload to Simkl",
-            ) { store.simklInitialUpload() }
-        }
-        if (store.simkl.lastSyncAt > 0) {
-            SettingTextRow(
-                "Last Simkl sync",
-                java.text.SimpleDateFormat("d MMM yyyy, h:mm a", java.util.Locale.ENGLISH)
-                    .format(java.util.Date(store.simkl.lastSyncAt)),
-            )
-        }
-        SettingActionRow("Disconnect Simkl") { store.simklDisconnect() }
-    }
-    SettingSectionLabel("Other providers")
-    listOf(
-        "MDBList" to "Not connected — MDBList needs a personal API key. " +
-            "TrackIt ratings work without any key, so nothing to enter here.",
-        "WeTrakr" to "Not connected — no public sign-in route for TrackIt yet.",
-        "Google Drive backup" to "Not connected — Drive backup needs Google " +
-            "sign-in for TrackIt, which isn't set up. Local folder backup below works today.",
-    ).forEach { (name, note) -> SettingTextRow(name, note) }
     SettingSectionLabel("Local backup")
     SettingTextRow(
         "Backup folder",
@@ -719,7 +659,7 @@ private fun ImportPage(
     SettingSectionLabel("Import")
     SettingTextRow(
         "Import from a file",
-        "TV Time, Trakt, Simkl, Letterboxd, IMDb — or any CSV/JSON file. " +
+        "TV Time, Trakt, Letterboxd, IMDb — or any CSV/JSON file. " +
             "Titles are matched on Trakt before anything is added.",
     )
     SettingActionRow("Choose import file") { onImport() }
