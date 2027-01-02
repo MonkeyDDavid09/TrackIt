@@ -628,3 +628,23 @@ fun statusLabel(s: String?): String? = when (s) {
     "post production" -> "Post Production"
     else -> s?.replaceFirstChar { it.uppercase() }
 }
+
+/** Anime filler badge (alpha13): Canon / Filler / Mixed / Recap. */
+@Composable
+fun FillerBadge(type: io.github.monkeyddavid09.trackit.data.FillerType) {
+    val bg = when (type) {
+        io.github.monkeyddavid09.trackit.data.FillerType.CANON -> C.Green
+        io.github.monkeyddavid09.trackit.data.FillerType.FILLER -> C.Orange
+        io.github.monkeyddavid09.trackit.data.FillerType.MIXED -> Color(0xFFEAB308)
+        io.github.monkeyddavid09.trackit.data.FillerType.RECAP -> C.Muted2
+    }
+    Box(
+        Modifier.clip(RoundedCornerShape(999.dp)).background(bg)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Text(
+            type.label, color = Color.Black, fontSize = 10.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+        )
+    }
+}

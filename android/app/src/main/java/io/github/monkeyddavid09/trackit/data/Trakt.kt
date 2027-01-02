@@ -186,6 +186,7 @@ class TraktClient(private val secure: SecureStore) {
         if (auth) accessToken?.let { builder.header("Authorization", "Bearer $it") }
         when (method) {
             "POST" -> builder.post((body?.toString() ?: "{}").toRequestBody("application/json".toMediaType()))
+            "PUT" -> builder.put((body?.toString() ?: "{}").toRequestBody("application/json".toMediaType()))
             "DELETE" -> if (body != null) builder.delete(body.toString().toRequestBody("application/json".toMediaType())) else builder.delete()
             else -> builder.get()
         }

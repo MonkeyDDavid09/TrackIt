@@ -61,7 +61,9 @@ import io.github.monkeyddavid09.trackit.data.Store
 import io.github.monkeyddavid09.trackit.data.TraktList
 import io.github.monkeyddavid09.trackit.ui.C
 import io.github.monkeyddavid09.trackit.ui.CircleImage
+import io.github.monkeyddavid09.trackit.ui.CommentsScreen
 import io.github.monkeyddavid09.trackit.ui.DetailScreen
+import io.github.monkeyddavid09.trackit.ui.UniverseScreen
 import io.github.monkeyddavid09.trackit.ui.HomeScreen
 import io.github.monkeyddavid09.trackit.ui.LibraryScreen
 import io.github.monkeyddavid09.trackit.ui.ListDetailScreen
@@ -85,6 +87,11 @@ sealed interface Screen {
     data object YearReview : Screen
     data class SeeAll(val kind: String, val title: String) : Screen
     data class Detail(val item: MediaItem) : Screen
+    data class Universe(
+        val rail: io.github.monkeyddavid09.trackit.data.FranchiseRail,
+        val currentImdb: String?, val currentTitle: String?,
+    ) : Screen
+    data class Comments(val item: MediaItem) : Screen
     data class ListDetail(val list: TraktList) : Screen
 }
 
@@ -278,6 +285,20 @@ fun TrackItApp() {
                         store, current.item,
                         onBack = { back() },
                         onOpen = { navigate(Screen.Detail(it)) },
+                        onOpenUniverse = { rail, item ->
+                            navigate(Screen.Universe(rail, item.imdb, item.title))
+                        },
+                        onOpenComments = { navigate(Screen.Comments(it)) },
+                    )
+                    is Screen.Universe -> UniverseScreen(
+                        store, current.rail, current.currentImdb,
+                        current.currentTitle,
+                        onBack = { back() },
+                        onOpen = { navigate(Screen.Detail(it)) },
+                    )
+                    is Screen.Comments -> CommentsScreen(
+                        store, current.item,
+                        onBack = { back() },
                     )
                     is Screen.ListDetail -> ListDetailScreen(
                         store, current.list,

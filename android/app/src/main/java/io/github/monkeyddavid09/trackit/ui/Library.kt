@@ -47,6 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.monkeyddavid09.trackit.data.CalendarEntry
+import io.github.monkeyddavid09.trackit.data.FillerFetcher
+import io.github.monkeyddavid09.trackit.data.FillerType
 import io.github.monkeyddavid09.trackit.data.MediaItem
 import io.github.monkeyddavid09.trackit.data.Store
 import io.github.monkeyddavid09.trackit.data.WatchingSort
@@ -133,6 +135,23 @@ fun MediaListRow(
 
 @Composable
 fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext: () -> Unit) {
+    // Anime filler badge for the next episode (badge only, never
+    // auto-skip). Fetched only for animation-genre shows, cached.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var nextFiller by remember(item.key) { mutableStateOf<FillerType?>(null) }
+    androidx.compose.runtime.LaunchedEffect(item.key, item.nextSeason, item.nextEpisode) {
+        val s = item.nextSeason; val e = item.nextEpisode
+        if (s != null && e != null &&
+            item.genres.any { it.contains("anim", ignoreCase = true) }
+        ) {
+            val info = FillerFetcher.fetch(context, item)
+            // Absolute numbering: season 1 maps directly; later seasons
+            // need season counts we may not have here, so only badge
+            // when the absolute number is unambiguous (season 1) or
+            // the show is single-season in Trakt terms.
+            nextFiller = if (s <= 1) info?.typeFor(e) else null
+        }
+    }
     Row(
         Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
@@ -192,6 +211,10 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
                         color = C.Muted, fontSize = 14.sp,
                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
+                    if (nextFiller != null) {
+                        FillerBadge(nextFiller!!)
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Icon(Icons.Filled.ChevronRight, null, tint = C.Muted, modifier = Modifier.size(20.dp))
                 }
                 if (!caughtUp) {

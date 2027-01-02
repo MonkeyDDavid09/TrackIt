@@ -71,14 +71,18 @@ import io.github.monkeyddavid09.trackit.data.BoxOfficeFetcher
 import io.github.monkeyddavid09.trackit.data.EpisodeItem
 import io.github.monkeyddavid09.trackit.data.Franchise
 import io.github.monkeyddavid09.trackit.data.FranchiseFetcher
+import io.github.monkeyddavid09.trackit.data.FillerFetcher
+import io.github.monkeyddavid09.trackit.data.FillerInfo
+import io.github.monkeyddavid09.trackit.data.FillerType
 import io.github.monkeyddavid09.trackit.data.FranchiseMember
+import io.github.monkeyddavid09.trackit.data.absoluteEpisode
 import io.github.monkeyddavid09.trackit.data.ExternalRatings
 import io.github.monkeyddavid09.trackit.data.MediaItem
 import io.github.monkeyddavid09.trackit.data.RatingsFetcher
 import io.github.monkeyddavid09.trackit.data.MetadataFetcher
 import io.github.monkeyddavid09.trackit.data.MoctaleFetcher
 import io.github.monkeyddavid09.trackit.data.MoctaleMeter
-import io.github.monkeyddavid09.trackit.data.moctaleUrl
+import io.github.monkeyddavid09.trackit.data.moctaleSearchUrl
 import io.github.monkeyddavid09.trackit.data.PersonItem
 import io.github.monkeyddavid09.trackit.data.SeasonItem
 import io.github.monkeyddavid09.trackit.data.Store
@@ -123,18 +127,23 @@ private fun CoroutineScope.safeLaunch(
 fun DetailScreen(
     store: Store, initial: MediaItem,
     onBack: () -> Unit, onOpen: (MediaItem) -> Unit,
+    onOpenUniverse: (io.github.monkeyddavid09.trackit.data.FranchiseRail, MediaItem) -> Unit =
+        { _, _ -> },
+    onOpenComments: (MediaItem) -> Unit = {},
     seededRatings: ExternalRatings? = null, // QA screenshots only
     seededMoctale: MoctaleMeter? = null, // QA screenshots only
     seededAvailability: Availability? = null, // QA screenshots only
     seededBoxOffice: BoxOffice? = null, // QA screenshots only
     seededFranchise: Franchise? = null, // QA screenshots only
+    seededFiller: FillerInfo? = null, // QA screenshots only
+    seededSeasons: List<SeasonItem> = emptyList(), // QA screenshots only
 ) {
     val context = LocalContext.current
     var item by remember(initial.key) { mutableStateOf(initial) }
     val cast = remember { mutableStateListOf<PersonItem>() }
     val related = remember { mutableStateListOf<MediaItem>() }
-    val seasons = remember { mutableStateListOf<SeasonItem>() }
-    var expandedSeason by remember { mutableStateOf<Int?>(null) }
+    val seasons = remember { mutableStateListOf<SeasonItem>().apply { addAll(seededSeasons) } }
+    var expandedSeason by remember { mutableStateOf<Int?>(seededSeasons.firstOrNull()?.number) }
     var synopsisExpanded by remember { mutableStateOf(false) }
     var castExpanded by remember { mutableStateOf(false) }
     var showRate by remember { mutableStateOf(false) }
@@ -161,6 +170,7 @@ fun DetailScreen(
     }
     var boxOffice by remember(initial.key) { mutableStateOf(seededBoxOffice) }
     var franchise by remember(initial.key) { mutableStateOf(seededFranchise) }
+    var filler by remember(initial.key) { mutableStateOf(seededFiller) }
     val detailScope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(item.key, item.imdb) {
         // Ratings + Moctale in parallel with the rest of the page.
@@ -193,6 +203,12 @@ fun DetailScreen(
         safeLaunch(context, "detail") {
             if (franchise == null) {
                 franchise = FranchiseFetcher.fetch(context, item)
+            }
+        }
+        safeLaunch(context, "detail") {
+            // Anime filler badges (badge only, never auto-skip).
+            if (item.isShow && filler == null) {
+                filler = FillerFetcher.fetch(context, item)
             }
         }
         // Primary metadata = TMDB-derived (Cinemeta/Streamx meta) unless
@@ -649,7 +665,9 @@ fun DetailScreen(
             Spacer(Modifier.height(14.dp))
             MoctaleMeterSection(
                 meter = moctale, done = moctaleDone,
-                link = moctale?.url ?: moctaleUrl(item),
+                link = moctale?.url
+                    ?: MoctaleFetcher.cachedUrl(context, item)
+                    ?: moctaleSearchUrl(item),
                 onOpen = { openUrl(it) },
             )
             Spacer(Modifier.height(16.dp))
@@ -746,7 +764,11 @@ fun DetailScreen(
                             Icon(Icons.Outlined.PlaylistAdd, null, tint = C.Text, modifier = Modifier.size(26.dp))
                         }
                         "Comments" -> Box {
-                            CircleAction("Comments", onClick = { toast = "Comments are read-only in TrackIt" }) {
+                            // Live Trakt comments (alpha13): button always
+                            // reachable (composer works at zero), badge
+                            // only when comments exist, and NO empty
+                            // comments section in the detail scroll.
+                            CircleAction("Comments", onClick = { onOpenComments(item) }) {
                                 Icon(Icons.Outlined.ChatBubbleOutline, null, tint = C.Text, modifier = Modifier.size(26.dp))
                             }
                             if (item.commentCount > 0) {
@@ -966,6 +988,38 @@ fun DetailScreen(
                 Spacer(Modifier.height(18.dp))
             }
         }
+        if (item.isShow && filler != null && !filler!!.isEmpty) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(16.dp)).background(C.Card)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Anime filler · ${filler!!.fillerPercent}% filler",
+                            color = C.Text, fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "${filler!!.fillerCount} filler of ${filler!!.total} episodes · via ${filler!!.source}",
+                            color = C.Muted, fontSize = 12.sp,
+                        )
+                    }
+                    Text(
+                        if (store.hideFiller) "Filler hidden" else "Hide filler",
+                        color = C.Accent, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable {
+                            store.hideFiller = !store.hideFiller
+                            store.savePref("hide_filler", store.hideFiller)
+                        }.padding(6.dp),
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
         if (item.isShow && seasons.isNotEmpty()) {
             item {
                 val remainingEps = (item.totalEps - item.watchedEps).coerceAtLeast(0)
@@ -1029,8 +1083,27 @@ fun DetailScreen(
                                     modifier = Modifier.padding(12.dp),
                                 )
                             }
-                            season.episodes.sortedBy { it.number }.forEach { ep ->
-                                EpisodeRow(store, item, ep) { ok ->
+                            val seasonCounts = seasons.associate {
+                                it.number to maxOf(it.episodeCount, it.airedEpisodes)
+                            }
+                            season.episodes.sortedBy { it.number }
+                                .filter { ep ->
+                                    if (!store.hideFiller || filler == null) true
+                                    else {
+                                        val type = filler!!.typeFor(
+                                            absoluteEpisode(ep.season, ep.number, seasonCounts)
+                                        )
+                                        type != FillerType.FILLER &&
+                                            type != FillerType.RECAP
+                                    }
+                                }
+                                .forEach { ep ->
+                                EpisodeRow(
+                                    store, item, ep,
+                                    fillerType = filler?.typeFor(
+                                        absoluteEpisode(ep.season, ep.number, seasonCounts)
+                                    ),
+                                ) { ok ->
                                     toast = if (ok) {
                                         if (ep.watched) "Marked S${ep.season}E${ep.number} watched"
                                         else "Removed S${ep.season}E${ep.number} from watched"
@@ -1086,13 +1159,15 @@ fun DetailScreen(
                     franchise = franchise!!,
                     watchedOf = { member -> store.franchiseWatched(member) },
                     isCurrent = { member ->
-                        member.imdb != null && member.imdb == item.imdb
+                        (member.imdb != null && member.imdb == item.imdb) ||
+                            member.title.equals(item.title, ignoreCase = true)
                     },
                     onOpenMember = { member ->
                         detailScope.launch {
                             onOpen(store.resolveFranchiseMember(member))
                         }
                     },
+                    onExplore = { rail -> onOpenUniverse(rail, item) },
                 )
             }
         }
@@ -1395,7 +1470,11 @@ private fun CircleAction(label: String, onClick: () -> Unit = {}, icon: @Composa
 }
 
 @Composable
-fun EpisodeRow(store: Store, show: MediaItem, ep: EpisodeItem, onDone: (Boolean) -> Unit) {
+fun EpisodeRow(
+    store: Store, show: MediaItem, ep: EpisodeItem,
+    fillerType: FillerType? = null,
+    onDone: (Boolean) -> Unit,
+) {
     var watched by androidx.compose.runtime.remember(ep.season, ep.number, ep.watched) {
         androidx.compose.runtime.mutableStateOf(ep.watched)
     }
@@ -1412,6 +1491,10 @@ fun EpisodeRow(store: Store, show: MediaItem, ep: EpisodeItem, onDone: (Boolean)
                 color = C.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
+            if (fillerType != null) {
+                Spacer(Modifier.height(4.dp))
+                FillerBadge(fillerType)
+            }
             Spacer(Modifier.height(2.dp))
             Text(
                 listOfNotNull(
@@ -1734,7 +1817,13 @@ fun BoxOfficeSection(boxOffice: BoxOffice) {
             BoxOfficeRow("India net", it.display, "Sacnilk")
         }
         boxOffice.opening?.let {
-            BoxOfficeRow("Opening day", it.display, "Sacnilk")
+            BoxOfficeRow("Opening day (India)", it.display, "Sacnilk")
+        }
+        boxOffice.note?.let { note ->
+            Text(
+                note, color = C.Muted, fontSize = 13.sp,
+                modifier = Modifier.padding(vertical = 13.dp),
+            )
         }
     }
 }
@@ -1759,9 +1848,12 @@ private fun BoxOfficeRow(label: String, value: String, source: String?) {
 }
 
 /**
- * Franchise / universe (alpha11): poster rail(s) with watched state +
- * numbered release-order list. Chronological order is not available
- * from the source and is never faked — the list is labelled honestly.
+ * Franchise / cinematic universe (alpha13): tappable universe header
+ * opens the explorer with EVERY project; poster rail with watched
+ * state; watch order shows the full list for small franchises and a
+ * window around the current title for big universes (MCU), numbered
+ * by true position — Doomsday sits after Brand New Day, not Endgame.
+ * Only the universe this project belongs to is shown (DC split).
  */
 @Composable
 fun FranchiseSection(
@@ -1769,16 +1861,43 @@ fun FranchiseSection(
     watchedOf: (FranchiseMember) -> Boolean,
     isCurrent: (FranchiseMember) -> Boolean,
     onOpenMember: (FranchiseMember) -> Unit,
+    onExplore: (io.github.monkeyddavid09.trackit.data.FranchiseRail) -> Unit = {},
 ) {
     franchise.rails.forEach { rail ->
+        val ordered = io.github.monkeyddavid09.trackit.data
+            .sortFranchiseMembers(rail.members)
+        val released = ordered.filter { !it.upcoming }
+        val watchedCount = released.count { watchedOf(it) }
         Spacer(Modifier.height(26.dp))
-        SectionTitle(rail.name, modifier = Modifier.padding(horizontal = 16.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                .clip(RoundedCornerShape(14.dp)).clickable { onExplore(rail) }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    rail.name, color = C.Text, fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    listOf(
+                        rail.subtitle.takeIf { it.isNotBlank() },
+                        "${ordered.size} projects · $watchedCount watched",
+                    ).filterNotNull().joinToString(" · "),
+                    color = C.Muted, fontSize = 12.sp,
+                )
+            }
+            Text("Explore", color = C.Accent, fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold)
+            Icon(Icons.Filled.ChevronRight, "Explore universe", tint = C.Accent)
+        }
         Spacer(Modifier.height(14.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(rail.members.distinctBy { it.qid }, key = { it.qid }) { member ->
+            items(ordered.distinctBy { it.qid }, key = { it.qid }) { member ->
                 Column(
                     Modifier.width(104.dp).clickable { onOpenMember(member) }
                 ) {
@@ -1805,6 +1924,21 @@ fun FranchiseSection(
                                 )
                             }
                         }
+                        if (member.upcoming) {
+                            Box(
+                                Modifier.align(Alignment.BottomStart)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(C.Orange)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    "Upcoming", color = Color.Black, fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1, softWrap = false,
+                                )
+                            }
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -1812,7 +1946,10 @@ fun FranchiseSection(
                         maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp,
                     )
                     member.year?.let {
-                        Text("$it", color = C.Muted, fontSize = 11.sp)
+                        Text(
+                            "$it" + if (member.isShow) " · Series" else "",
+                            color = C.Muted, fontSize = 11.sp,
+                        )
                     }
                 }
             }
@@ -1824,26 +1961,63 @@ fun FranchiseSection(
                 .padding(horizontal = 18.dp, vertical = 12.dp),
         ) {
             Text(
-                "Watch order · Release order", color = C.Muted, fontSize = 11.sp,
+                "Watch order · Release order · via ${rail.source}",
+                color = C.Muted, fontSize = 11.sp,
                 fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
             )
             Spacer(Modifier.height(8.dp))
-            rail.members.forEachIndexed { index, member ->
+            // Small franchise: full order. Big universe: window around
+            // the current title with true numbering + Explore for all.
+            // Side groups (Netflix Defenders / Legacy TV) sit after
+            // Phase Six in the grouped list; they are not "next after
+            // Secret Wars" in watch order, so keep them out of the
+            // detail window unless the current title is one of them.
+            val currentGroup = ordered.firstOrNull { isCurrent(it) }?.group ?: ""
+            fun isSideGroup(g: String) =
+                g.contains("Netflix") || g.contains("legacy", ignoreCase = true)
+            val windowOrdered = if (isSideGroup(currentGroup)) ordered
+                else ordered.filter { !isSideGroup(it.group) }
+            val currentIndex = windowOrdered.indexOfFirst { isCurrent(it) }
+            val window: List<Pair<Int, FranchiseMember>> =
+                if (windowOrdered.size <= 12 || currentIndex < 0) {
+                    windowOrdered.withIndex().map { it.index to it.value }
+                } else {
+                    val from = (currentIndex - 3).coerceAtLeast(0)
+                    val to = (currentIndex + 4).coerceAtMost(windowOrdered.size)
+                    windowOrdered.subList(from, to).withIndex()
+                        .map { (from + it.index) to it.value }
+                }
+            if (window.firstOrNull()?.first?.let { it > 0 } == true) {
+                Text(
+                    "… ${window.first().first} earlier projects in Explore",
+                    color = C.Muted2, fontSize = 12.sp,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+            }
+            window.forEach { (index, member) ->
                 Row(
                     Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isCurrent(member)) C.Card2 else Color.Transparent
+                        )
                         .clickable { onOpenMember(member) }
-                        .padding(vertical = 7.dp),
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         "${index + 1}", color = C.Accent, fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold, modifier = Modifier.width(30.dp),
+                        fontWeight = FontWeight.Bold, modifier = Modifier.width(34.dp),
                     )
-                    Text(
-                        member.title, color = C.Text, fontSize = 14.sp,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            member.title, color = C.Text, fontSize = 14.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        if (member.group.isNotBlank()) {
+                            Text(member.group, color = C.Muted2, fontSize = 11.sp)
+                        }
+                    }
                     if (watchedOf(member)) {
                         Icon(
                             Icons.Filled.Check, "Watched", tint = C.Green,
@@ -1855,6 +2029,22 @@ fun FranchiseSection(
                         Text("$it", color = C.Muted, fontSize = 12.sp)
                     }
                 }
+            }
+            if (ordered.size > 12) {
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(999.dp))
+                        .background(C.Accent).clickable { onExplore(rail) }
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "Explore all ${ordered.size} projects",
+                        color = Color.Black, fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
             }
         }
     }

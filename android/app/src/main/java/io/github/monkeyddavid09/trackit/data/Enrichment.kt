@@ -402,7 +402,7 @@ suspend fun wikidataQidForImdb(imdb: String): String? {
 /** QIDs whose P179 (part of the series) points at [seriesQid]. */
 suspend fun wikidataReverseSeries(seriesQid: String): List<String> {
     val url = "https://www.wikidata.org/w/api.php?action=query&list=search" +
-        "&srsearch=${enc("haswbstatement:P179=$seriesQid")}&format=json&srlimit=50"
+        "&srsearch=${enc("haswbstatement:P179=$seriesQid")}&format=json&srlimit=200"
     val root = httpJson(url) ?: return emptyList()
     return root.o("query").arr("search")
         .mapNotNull { (it as? JsonObject)?.s("title") }
@@ -443,9 +443,10 @@ fun JsonObject?.entityLabel(): String? =
     o("labels").o("en").s("value")
 
 fun JsonObject?.entityYear(): Int? =
-    claims("P577").firstOrNull()
-        ?.o("mainsnak")?.o("datavalue")?.o("value")?.s("time")
-        ?.take(5)?.filter { it.isDigit() }?.toIntOrNull()
+    claims("P577").mapNotNull {
+        it.o("mainsnak")?.o("datavalue")?.o("value")?.s("time")
+            ?.take(5)?.filter { c -> c.isDigit() }?.toIntOrNull()
+    }.minOrNull()
 
 // ---------------------------------------------------------------------
 // Box office (movies only)
@@ -464,6 +465,7 @@ data class BoxOffice(
     val opening: MoneyFigure? = null,
     val grossSource: String? = null,      // Wikipedia / Wikidata / Sacnilk
     val budgetSource: String? = null,
+    val note: String? = null,             // honest empty state, never blank
 ) {
     val isEmpty get() = budget == null && gross == null &&
         indiaNet == null && opening == null
@@ -612,19 +614,30 @@ fun parseWikidataMoney(entity: JsonObject?, prop: String): MoneyFigure? {
     return MoneyFigure(formatMoney(pick.currency, pick.amount), pick.currency, pick.amount)
 }
 
-/** Sacnilk slug candidates: title_year first, then title. */
+/** Sacnilk slug candidates: title variants x with/without year.
+ *  "Ramayana: Part 1" -> Ramayana_Part_1, Ramayana; "Avengers:
+ *  Doomsday" -> Avengers_Doomsday (Sacnilk page verified live). */
 fun sacnilkCandidates(item: MediaItem): List<String> {
-    val words = item.title.replace(Regex("[^A-Za-z0-9 ]"), " ")
+    fun slug(title: String): String = title
+        .replace(Regex("[^A-Za-z0-9 ]"), " ")
         .split(Regex("\\s+")).filter { it.isNotBlank() }
-        .joinToString("_") { w ->
-            w.replaceFirstChar { it.uppercase() }
-        }
-    if (words.isBlank()) return emptyList()
+        .joinToString("_") { w -> w.replaceFirstChar { it.uppercase() } }
+    val variants = linkedSetOf<String>()
+    variants += item.title
+    variants += item.title.substringBefore(":").trim()
+    variants += item.title.replace(
+        Regex("(?i)[:\\-]?\\s*part\\s*(1|2|i|ii)\\b"), "",
+    ).trim()
+    variants += item.title.replace(":", "").trim()
     val suffix = "_Box_Office_Collection_Day_Wise_Worldwide"
     val out = mutableListOf<String>()
-    item.year?.let { out += "https://www.sacnilk.com/news/${words}_$it$suffix" }
-    out += "https://www.sacnilk.com/news/$words$suffix"
-    return out
+    for (variant in variants) {
+        val words = slug(variant)
+        if (words.isBlank()) continue
+        item.year?.let { out += "https://www.sacnilk.com/news/${words}_$it$suffix" }
+        out += "https://www.sacnilk.com/news/$words$suffix"
+    }
+    return out.distinct()
 }
 
 data class SacnilkFigures(
@@ -671,8 +684,8 @@ fun parseSacnilk(html: String?, item: MediaItem): SacnilkFigures? {
 }
 
 object BoxOfficeFetcher {
-    private const val CACHE_MS = 7L * 24 * 60 * 60 * 1000
-    private const val NEGATIVE_MS = 24L * 60 * 60 * 1000
+    private const val CACHE_MS = 24L * 60 * 60 * 1000
+    private const val NEGATIVE_MS = 6L * 60 * 60 * 1000
 
     private fun moneyJson(m: MoneyFigure?): JsonObject? = m?.let {
         JsonObject().apply {
@@ -694,6 +707,7 @@ object BoxOfficeFetcher {
         moneyJson(b.opening)?.let { add("opening", it) }
         b.grossSource?.let { addProperty("grossSource", it) }
         b.budgetSource?.let { addProperty("budgetSource", it) }
+        b.note?.let { addProperty("note", it) }
     }
 
     private fun fromJson(o: JsonObject): BoxOffice = BoxOffice(
@@ -703,6 +717,7 @@ object BoxOfficeFetcher {
         opening = moneyFrom(o.o("opening")),
         grossSource = o.s("grossSource"),
         budgetSource = o.s("budgetSource"),
+        note = o.s("note"),
     )
 
     suspend fun fetch(context: Context, item: MediaItem): BoxOffice? =
@@ -710,19 +725,26 @@ object BoxOfficeFetcher {
 
     private suspend fun fetchInternal(context: Context, item: MediaItem): BoxOffice? {
         if (item.isShow) return null // movies only; section hides for shows
-        val imdb = item.imdb?.takeIf { it.startsWith("tt") } ?: return null
-        val key = "movie:$imdb"
+        val imdb = item.imdb?.takeIf { it.startsWith("tt") }
+        // v13 key busts alpha11/12 negative caches (Doomsday/Ramayana
+        // were fetched before figures existed and stayed hidden).
+        val key = "movie:v13:" + (imdb ?: "${item.title}:${item.year}")
         EnrichCache.read(context, "trackit_boxoffice", key)?.o("data")?.let {
-            return fromJson(it).takeIf { b -> !b.isEmpty }
+            return fromJson(it)
         }
-        val qid = wikidataQidForImdb(imdb)
+        val qid = imdb?.let { wikidataQidForImdb(it) }
         val entity = qid?.let { wikidataEntities(listOf(it))[it] }
         var budget: MoneyFigure? = null
         var gross: MoneyFigure? = null
         var budgetSource: String? = null
         var grossSource: String? = null
-        // Wikipedia infobox primary.
-        val wikiTitle = entity.o("sitelinks").o("enwiki").s("title")
+        // Wikipedia infobox primary. Title from Wikidata sitelink,
+        // else Wikipedia search by title+year (Ramayana variants:
+        // "Ramayana: Part 1" / "Ramayana (2026 film)").
+        var wikiTitle = entity.o("sitelinks").o("enwiki").s("title")
+        if (wikiTitle.isNullOrBlank()) {
+            wikiTitle = wikipediaTitleFor(item)
+        }
         if (!wikiTitle.isNullOrBlank()) {
             val url = "https://en.wikipedia.org/w/api.php?action=parse" +
                 "&page=${enc(wikiTitle)}&prop=wikitext&section=0&format=json"
@@ -742,32 +764,70 @@ object BoxOfficeFetcher {
                 gross = it; grossSource = "Wikidata"
             }
         }
-        // Indian-origin: Sacnilk probe; its worldwide figure wins.
+        // Sacnilk for India figures on ANY released movie (Doomsday is
+        // a US film but Sacnilk tracks its India net). Sacnilk's
+        // "worldwide" for Hollywood titles is India gross only, so it
+        // may replace worldwide only for Indian-origin films.
         val indianOrigin = item.country?.lowercase() == "in" ||
             gross?.currency == "INR" || budget?.currency == "INR" ||
             entity.claims("P495").any { it.claimEntityId() == "Q668" }
         var indiaNet: MoneyFigure? = null
         var opening: MoneyFigure? = null
-        if (indianOrigin) {
-            for (candidate in sacnilkCandidates(item)) {
-                val figures = parseSacnilk(httpText(candidate, browserUa = true), item)
-                if (figures != null) {
-                    if (figures.worldwide != null) {
-                        gross = figures.worldwide; grossSource = "Sacnilk"
-                    }
-                    indiaNet = figures.indiaNet
-                    opening = figures.opening
-                    break
+        for (candidate in sacnilkCandidates(item)) {
+            val figures = parseSacnilk(httpText(candidate, browserUa = true), item)
+            if (figures != null) {
+                if (indianOrigin && figures.worldwide != null) {
+                    gross = figures.worldwide; grossSource = "Sacnilk"
                 }
+                indiaNet = figures.indiaNet
+                opening = figures.opening
+                if (indiaNet != null) break
             }
         }
-        val result = BoxOffice(budget, gross, indiaNet, opening, grossSource, budgetSource)
+        val upcoming = isUpcoming(item)
+        val note = when {
+            gross != null || indiaNet != null -> null
+            upcoming -> "Box office after release" +
+                (item.released?.let { " · releases $it" } ?: "")
+            budget != null -> "No box office data yet"
+            else -> "No budget or box office data yet"
+        }
+        val result = BoxOffice(
+            budget, gross, indiaNet, opening, grossSource, budgetSource, note,
+        )
         EnrichCache.write(
             context, "trackit_boxoffice", key, toJson(result),
+            // Running films move daily; never cache a week, and an
+            // empty result only briefly so new figures appear.
             if (result.isEmpty) NEGATIVE_MS else CACHE_MS,
         )
-        return result.takeIf { !it.isEmpty }
+        // Never hide the section silently for a movie.
+        return result
     }
+
+    private fun isUpcoming(item: MediaItem): Boolean {
+        val released = item.released?.take(10) ?: return false
+        val today = java.time.LocalDate.now().toString()
+        return released > today
+    }
+
+    /** Wikipedia article title by search, validated against title. */
+    private suspend fun wikipediaTitleFor(item: MediaItem): String? {
+        val query = "${item.title} ${item.year ?: ""} film".trim()
+        val url = "https://en.wikipedia.org/w/api.php?action=query" +
+            "&list=search&srsearch=${enc(query)}&format=json&srlimit=5"
+        val results = httpJson(url).o("query").arr("search")
+            .mapNotNull { (it as? JsonObject)?.s("title") }
+        val wanted = RatingsFetcher.normTitle(item.title)
+        return results.firstOrNull { candidate ->
+            val norm = RatingsFetcher.normTitle(
+                candidate.substringBefore("("),
+            )
+            norm == wanted || norm.startsWith(wanted) ||
+                wanted.startsWith(norm)
+        }
+    }
+
 }
 
 // ---------------------------------------------------------------------
@@ -775,28 +835,61 @@ object BoxOfficeFetcher {
 // ---------------------------------------------------------------------
 
 data class FranchiseMember(
-    val qid: String,
+    val qid: String,            // unique key: Wikidata QID or IMDb id / slug
     val title: String,
     val year: Int? = null,
     val imdb: String? = null,
     val ordinal: Int? = null,   // P1545 series ordinal when known
+    val type: String = "movie", // movie | show | special
+    val group: String = "",     // phase / saga / era grouping in explorer
+    val releaseOrder: Int? = null, // curated explicit release order
+    val chronoOrder: Int? = null,  // curated chronological order, if known
+    val note: String? = null,   // e.g. "Upcoming · 18 Dec 2026"
 ) {
     val poster: String? get() = MetadataFetcher.metahubPoster(imdb)
+    val isShow get() = type == "show"
+    val upcoming get() = note?.startsWith("Upcoming") == true
 }
 
-data class FranchiseRail(val name: String, val members: List<FranchiseMember>)
+data class FranchiseRail(
+    val name: String,
+    val members: List<FranchiseMember>,
+    val id: String = "",
+    val subtitle: String = "",
+    val source: String = "Wikidata",
+) {
+    val chronoAvailable get() = members.count { it.chronoOrder != null } >= 2
+}
 
 data class Franchise(
-    val rails: List<FranchiseRail> = emptyList(), // narrow series first, universe second
+    val rails: List<FranchiseRail> = emptyList(),
 ) {
     val isEmpty get() = rails.all { it.members.size < 2 }
 }
 
-/** Release-order sort: ordinal first, then year, then title. */
+/**
+ * Release-order sort (alpha13 fix): explicit curated release order first;
+ * otherwise YEAR is primary. Alpha11 sorted by Wikidata P1545 ordinal
+ * first, which put Avengers: Doomsday right after Endgame (Avengers
+ * series ordinal) instead of after Thunderbolts/Fantastic Four era.
+ * Ordinal is now only a same-year tiebreak.
+ */
 fun sortFranchiseMembers(members: List<FranchiseMember>): List<FranchiseMember> =
     members.distinctBy { it.qid }.sortedWith(
         compareBy(
+            { it.releaseOrder ?: Int.MAX_VALUE },
+            { it.year ?: Int.MAX_VALUE },
             { it.ordinal ?: Int.MAX_VALUE },
+            { it.title.lowercase() },
+        )
+    )
+
+/** Chronological order; members without a chrono slot keep release tail. */
+fun sortChronoMembers(members: List<FranchiseMember>): List<FranchiseMember> =
+    members.distinctBy { it.qid }.sortedWith(
+        compareBy(
+            { it.chronoOrder ?: Int.MAX_VALUE },
+            { it.releaseOrder ?: Int.MAX_VALUE },
             { it.year ?: Int.MAX_VALUE },
             { it.title.lowercase() },
         )
@@ -837,6 +930,9 @@ object FranchiseFetcher {
             f.rails.forEach { rail ->
                 add(JsonObject().apply {
                     addProperty("name", rail.name)
+                    addProperty("id", rail.id)
+                    addProperty("subtitle", rail.subtitle)
+                    addProperty("source", rail.source)
                     add("members", JsonArray().apply {
                         rail.members.forEach { m ->
                             add(JsonObject().apply {
@@ -845,6 +941,11 @@ object FranchiseFetcher {
                                 m.year?.let { addProperty("year", it) }
                                 m.imdb?.let { addProperty("imdb", it) }
                                 m.ordinal?.let { addProperty("ordinal", it) }
+                                addProperty("type", m.type)
+                                addProperty("group", m.group)
+                                m.releaseOrder?.let { addProperty("releaseOrder", it) }
+                                m.chronoOrder?.let { addProperty("chronoOrder", it) }
+                                m.note?.let { addProperty("note", it) }
                             })
                         }
                     })
@@ -866,8 +967,16 @@ object FranchiseFetcher {
                         year = m.i("year").takeIf { it > 0 },
                         imdb = m.s("imdb"),
                         ordinal = m.i("ordinal").takeIf { it > 0 },
+                        type = m.s("type") ?: "movie",
+                        group = m.s("group") ?: "",
+                        releaseOrder = m.i("releaseOrder").takeIf { it > 0 },
+                        chronoOrder = m.i("chronoOrder").takeIf { it > 0 },
+                        note = m.s("note"),
                     )
                 },
+                id = r.s("id") ?: "",
+                subtitle = r.s("subtitle") ?: "",
+                source = r.s("source") ?: "Wikidata",
             )
         },
     )
@@ -881,7 +990,7 @@ object FranchiseFetcher {
         val reverse = wikidataReverseSeries(seriesQid)
         reverse.forEach { if (it !in ordinals) ordinals[it] = null }
         if (ordinals.size < 2) return null
-        val entities = wikidataEntities(ordinals.keys.toList().take(80))
+        val entities = wikidataEntities(ordinals.keys.toList().take(240))
         // Ordinals can also live on the member's own P179 claim.
         fun memberOrdinal(qid: String): Int? = ordinals[qid]
             ?: entities[qid].claims("P179")
@@ -939,9 +1048,14 @@ object FranchiseFetcher {
         guardedSection(context, "franchise") { fetchInternal(context, item) }
 
     private suspend fun fetchInternal(context: Context, item: MediaItem): Franchise? {
+        // Alpha13: curated universes win over Wikidata. Wikidata mixes
+        // DC continuities (every Batman film in one series) and caps /
+        // mis-orders the MCU; curated mapping shows ONLY the universe
+        // this project belongs to, with correct full watch order.
+        Universes.curatedFor(item)?.let { return Franchise(listOf(it)) }
         val imdb = item.imdb?.takeIf { it.startsWith("tt") } ?: return null
         val key = "${item.type}:$imdb"
-        EnrichCache.read(context, "trackit_franchise", key)?.o("data")?.let {
+        EnrichCache.read(context, "trackit_franchise", "$key:v13")?.o("data")?.let {
             return fromJson(it).takeIf { f -> !f.isEmpty }
         }
         val qid = wikidataQidForImdb(imdb)
@@ -976,7 +1090,7 @@ object FranchiseFetcher {
             }
         }
         EnrichCache.write(
-            context, "trackit_franchise", key, toJson(franchise),
+            context, "trackit_franchise", "$key:v13", toJson(franchise),
             if (franchise.isEmpty) NEGATIVE_MS else CACHE_MS,
         )
         return franchise.takeIf { !it.isEmpty }

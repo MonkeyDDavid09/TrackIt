@@ -22,6 +22,17 @@ class Store(context: Context) {
     val appContext: Context = context.applicationContext
     val secure = SecureStore(context)
     val trakt = TraktClient(secure)
+    // Simkl beside Trakt (alpha13): additive only, Trakt stays primary.
+    val simkl = SimklClient(context)
+    var simklConnected by mutableStateOf(simkl.isConnected)
+    var simklStatus by mutableStateOf(
+        if (simkl.isConnected) "Connected — Trakt stays your main library"
+        else if (SimklConfig.ready) "Not connected"
+        else "Ready to connect — waiting for Simkl app registration"
+    )
+    var simklProgress by mutableStateOf(-1f)
+    var simklPin by mutableStateOf<String?>(null)
+    var simklPreview by mutableStateOf<SimklPreview?>(null)
     private val db = TrackItDb.get(context)
     private val prefs = context.getSharedPreferences("trackit_prefs", Context.MODE_PRIVATE)
 
@@ -98,6 +109,7 @@ class Store(context: Context) {
     var defaultTab by mutableStateOf(prefs.getString("default_tab", "library") ?: "library")
     var showSpecials by mutableStateOf(prefs.getBoolean("show_specials", true))
     var hideCaughtUp by mutableStateOf(prefs.getBoolean("hide_caught_up", true))
+    var hideFiller by mutableStateOf(prefs.getBoolean("hide_filler", false))
     var accentName by mutableStateOf(prefs.getString("accent", "Blue") ?: "Blue")
     var notifications by mutableStateOf(prefs.getBoolean("notifications", false))
     var crashReports by mutableStateOf(prefs.getBoolean("crash_reports", false))
@@ -436,31 +448,37 @@ class Store(context: Context) {
      */
     suspend fun resolveFranchiseMember(member: FranchiseMember): MediaItem {
         val imdb = member.imdb
+        val type = if (member.isShow) "show" else "movie"
         if (!imdb.isNullOrBlank()) {
-            (watchedMovies + watchlistMovies + favoriteMovies)
+            (watchedMovies + watchlistMovies + favoriteMovies +
+                watchedShows + watchlistShows + favoriteShows)
                 .firstOrNull { it.imdb == imdb }?.let { return it }
-            val found = cachedTrakt("/search/imdb/$imdb?type=movie")
+            val found = cachedTrakt("/search/imdb/$imdb?type=$type")
                 as? com.google.gson.JsonArray
-            val movieObj = found?.firstOrNull()
-                ?.let { (it as? JsonObject).o("movie") }
-            if (movieObj != null) {
-                val parsed = parseMedia("movie", movieObj)
+            val obj = found?.firstOrNull()
+                ?.let { (it as? JsonObject).o(type) }
+            if (obj != null) {
+                val parsed = parseMedia(type, obj)
                 if (parsed.poster.isNullOrBlank()) parsed.poster = member.poster
-                parsed.watched = watchedMovies.any { it.key == parsed.key }
+                parsed.watched = (watchedMovies + watchedShows)
+                    .any { it.key == parsed.key }
                 return parsed
             }
         }
         return MediaItem(
-            type = "movie",
+            type = type,
             traktId = -member.qid.hashCode().toLong().coerceAtLeast(1),
             imdb = imdb, title = member.title, year = member.year,
             poster = member.poster,
         )
     }
 
-    /** Watched state for a franchise member, matched by IMDb id. */
+    /** Watched state for a franchise member, matched by IMDb id.
+     *  Shows count when in the watched-shows library (any episodes). */
     fun franchiseWatched(member: FranchiseMember): Boolean =
-        !member.imdb.isNullOrBlank() && watchedMovies.any { it.imdb == member.imdb }
+        !member.imdb.isNullOrBlank() &&
+            (watchedMovies.any { it.imdb == member.imdb } ||
+                watchedShows.any { it.imdb == member.imdb })
 
     private suspend fun cachedGet(
         path: String, force: Boolean, maxAgeMs: Long = 6 * 3600_000L,
@@ -1212,7 +1230,149 @@ class Store(context: Context) {
             fetchProgress(item, force = true)
             val copy = watchedShows.toList(); watchedShows.clear(); watchedShows.addAll(copy)
             progressVersion++
+            if (ok && watched) simklMirror(item, "watched")
             done(ok)
+        }
+    }
+
+    // ---------- Simkl (additive; Trakt is source of truth) ----------
+
+    /** Step 1: get a PIN code for simkl.com/pin, then poll for token. */
+    fun simklConnect() {
+        if (!SimklConfig.ready) {
+            simklStatus = "Waiting for Simkl app registration — " +
+                "connect will light up as soon as the client ID lands"
+            return
+        }
+        scope.launch {
+            simklStatus = "Asking Simkl for a PIN…"
+            val pin = simkl.requestPin()
+            if (pin == null) {
+                simklStatus = "Could not reach Simkl — try again"
+                return@launch
+            }
+            simklPin = pin.userCode
+            simklStatus = "Enter PIN ${pin.userCode} at simkl.com/pin"
+            val deadline = System.currentTimeMillis() + pin.expiresIn * 1000L
+            while (System.currentTimeMillis() < deadline) {
+                delay(5000)
+                if (simkl.pollToken(pin.deviceCode)) {
+                    simklPin = null
+                    simklConnected = true
+                    simkl.fetchUsername()
+                    simklStatus = "Connected as ${simkl.username.ifBlank { "Simkl user" }} — " +
+                        "preview your first upload below"
+                    simklLoadPreview()
+                    return@launch
+                }
+            }
+            simklPin = null
+            simklStatus = "PIN expired — tap Connect to try again"
+        }
+    }
+
+    /** Step 2: preview counts. Nothing uploads until Rohit confirms. */
+    fun simklLoadPreview() {
+        scope.launch {
+            val (movies, shows) = simkl.fetchCounts()
+            simklPreview = simklPreview(this@Store, movies, shows)
+            simklStatus = if (movies == 0 && shows == 0) {
+                "Simkl is empty — upload will fill it. " +
+                    "Your Trakt library is untouched either way."
+            } else {
+                "Simkl has $movies movies · $shows shows. " +
+                    "Upload merges into it — nothing is deleted."
+            }
+        }
+    }
+
+    /**
+     * Step 3 (only after explicit confirm): local backup first, then
+     * upload history/ratings/watchlist to Simkl with progress.
+     * Additive merge only — never replaces or deletes local/Trakt data.
+     */
+    fun simklInitialUpload() {
+        if (!simklConnected || simklProgress >= 0f) return
+        scope.launch {
+            val backup = writePreSimklBackup(appContext, this@Store)
+            simklStatus = "Local backup saved" +
+                (backup?.let { " ($it)" } ?: "") + " — uploading to Simkl…"
+            val bodies = simklHistoryBodies(this@Store)
+            val totalSteps = bodies.size + 2
+            var step = 0
+            var failures = 0
+            simklProgress = 0f
+            for (body in bodies) {
+                if (!simkl.uploadHistory(body)) failures++
+                step++
+                simklProgress = step.toFloat() / totalSteps
+                simklStatus = "Uploading history to Simkl… " +
+                    "${(simklProgress * 100).toInt()}%"
+            }
+            if (!simkl.uploadRatings(simklRatingsBody(this@Store))) failures++
+            step++; simklProgress = step.toFloat() / totalSteps
+            if (!simkl.addToWatchlist(simklWatchlistBody(this@Store))) failures++
+            step++; simklProgress = -1f
+            simkl.lastSyncAt = System.currentTimeMillis()
+            simkl.initialUploadDone = failures == 0
+            simklStatus = if (failures == 0) {
+                "Uploaded to Simkl ✓ Trakt remains your main library; " +
+                    "new marks now sync to both."
+            } else {
+                "Upload finished with $failures failed batch(es) — " +
+                    "tap Upload again to retry; duplicates are ignored."
+            }
+            simklLoadPreview()
+        }
+    }
+
+    fun simklDisconnect() {
+        simkl.disconnect()
+        simklConnected = false
+        simklPreview = null
+        simklPin = null
+        simklStatus = "Disconnected — Trakt library untouched"
+    }
+
+    /**
+     * Ongoing additive sync hook: a mark/rating/watchlist change made
+     * in TrackIt is mirrored to Simkl. Deletions are NOT mirrored
+     * automatically — only explicit TrackIt actions remove, and even
+     * then Simkl keeps its copy unless Rohit removes it there.
+     */
+    fun simklMirror(item: MediaItem, kind: String, rating: Int = 0) {
+        if (!simklConnected || !simkl.initialUploadDone) return
+        scope.launch {
+            runCatching {
+                when (kind) {
+                    "watched" -> simkl.uploadHistory(JsonObject().apply {
+                        add(if (item.isShow) "shows" else "movies", JsonArray().apply {
+                            add(JsonObject().apply {
+                                addProperty("title", item.title)
+                                item.year?.let { addProperty("year", it) }
+                                add("ids", simklIds(item))
+                            })
+                        })
+                    })
+                    "rating" -> if (rating > 0) simkl.uploadRatings(JsonObject().apply {
+                        add(if (item.isShow) "shows" else "movies", JsonArray().apply {
+                            add(JsonObject().apply {
+                                addProperty("rating", rating)
+                                add("ids", simklIds(item))
+                            })
+                        })
+                    })
+                    "watchlist" -> simkl.addToWatchlist(JsonObject().apply {
+                        add(if (item.isShow) "shows" else "movies", JsonArray().apply {
+                            add(JsonObject().apply {
+                                addProperty("to", "plantowatch")
+                                add("ids", simklIds(item))
+                            })
+                        })
+                    })
+                }
+                simkl.lastSyncAt = System.currentTimeMillis()
+            }
         }
     }
 
@@ -1251,6 +1411,7 @@ class Store(context: Context) {
                 cacheInvalidate("paged:/sync/history")
                 cacheInvalidate("paged:/sync/watched")
                 refresh()
+                simklMirror(item, "watched")
             }
             done(ok)
         }
@@ -1298,6 +1459,7 @@ class Store(context: Context) {
             if (ok) {
                 cacheInvalidate("paged:/sync/watchlist")
                 refresh()
+                if (add) simklMirror(item, "watchlist")
             }
             done(ok)
         }
@@ -1333,7 +1495,10 @@ class Store(context: Context) {
             pendingWrites = (pendingWrites - 1).coerceAtLeast(0)
             lastWriteAt = System.currentTimeMillis(); prefs.edit().putLong("last_write_at", lastWriteAt).apply()
             val ok = res.code in 200..299
-            if (ok) { ratings[item.key] = rating; item.userRating = rating; ratingsVersion++ }
+            if (ok) {
+                ratings[item.key] = rating; item.userRating = rating; ratingsVersion++
+                simklMirror(item, "rating", rating)
+            }
             done(ok)
         }
     }

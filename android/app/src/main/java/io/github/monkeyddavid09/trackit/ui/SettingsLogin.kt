@@ -621,11 +621,60 @@ private fun SyncPage(
         SettingTextRow("Trakt", "Not signed in")
         SettingActionRow("Login with Trakt") { onLogin() }
     }
+    SettingSectionLabel("Simkl")
+    SettingTextRow(
+        if (store.simklConnected) "Simkl — connected" else "Simkl",
+        store.simklStatus,
+    )
+    SettingTextRow(
+        "How Simkl sync works",
+        "Trakt stays your main library. Simkl is additive only: " +
+            "TrackIt uploads your history to Simkl and merges new marks " +
+            "both ways. An empty Simkl can never wipe or replace your " +
+            "Trakt library, and nothing is deleted from Simkl automatically.",
+    )
+    if (store.simklPin != null) {
+        SettingTextRow(
+            "Your Simkl PIN: ${store.simklPin}",
+            "Enter it at simkl.com/pin — TrackIt is waiting for approval.",
+        )
+    }
+    if (!store.simklConnected) {
+        SettingActionRow("Connect Simkl") { store.simklConnect() }
+    } else {
+        store.simklPreview?.let { preview ->
+            SettingTextRow(
+                "First upload preview",
+                "To Simkl: ${preview.moviesToUpload} movies · " +
+                    "${preview.episodesToUpload} episodes · " +
+                    "${preview.ratingsToUpload} ratings · " +
+                    "${preview.watchlistToUpload} watchlist. " +
+                    "Already on Simkl: ${preview.simklMovies} movies · " +
+                    "${preview.simklShows} shows.",
+            )
+        }
+        if (store.simklProgress >= 0f) {
+            SettingTextRow(
+                "Uploading to Simkl… ${(store.simklProgress * 100).toInt()}%",
+                "Direction: TrackIt/Trakt → Simkl. Keep TrackIt open.",
+            )
+        } else {
+            SettingActionRow(
+                if (store.simkl.initialUploadDone) "Upload again (duplicates ignored)"
+                else "Confirm — back up locally & upload to Simkl",
+            ) { store.simklInitialUpload() }
+        }
+        if (store.simkl.lastSyncAt > 0) {
+            SettingTextRow(
+                "Last Simkl sync",
+                java.text.SimpleDateFormat("d MMM yyyy, h:mm a", java.util.Locale.ENGLISH)
+                    .format(java.util.Date(store.simkl.lastSyncAt)),
+            )
+        }
+        SettingActionRow("Disconnect Simkl") { store.simklDisconnect() }
+    }
     SettingSectionLabel("Other providers")
     listOf(
-        "Simkl" to "Not connected — Simkl needs its own account sign-in, " +
-            "which TrackIt can't do without Simkl app credentials. " +
-            "Import a Simkl export from Import & export instead.",
         "MDBList" to "Not connected — MDBList needs a personal API key. " +
             "TrackIt ratings work without any key, so nothing to enter here.",
         "WeTrakr" to "Not connected — no public sign-in route for TrackIt yet.",
@@ -878,6 +927,14 @@ private fun TrackingPage(store: Store) {
         SettingChoiceRow(mode, store.trackProgressAs == mode) {
             store.trackProgressAs = mode; store.savePref("track_progress_as", mode)
         }
+    }
+    SettingToggleRow(
+        "Hide filler episodes",
+        "Anime detail hides Filler/Recap episodes (badges stay on Canon/Mixed). " +
+            "Nothing is auto-skipped or deleted.",
+        store.hideFiller,
+    ) {
+        store.hideFiller = it; store.savePref("hide_filler", it)
     }
     SettingToggleRow(
         "Hide Caught Up",

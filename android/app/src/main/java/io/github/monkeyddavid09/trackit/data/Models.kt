@@ -107,6 +107,9 @@ fun JsonObject?.d(k: String): Double =
     this?.get(k)?.takeIf { !it.isJsonNull }?.let { runCatching { it.asDouble }.getOrNull() } ?: 0.0
 fun JsonObject?.o(k: String): JsonObject? =
     this?.get(k)?.takeIf { it.isJsonObject }?.asJsonObject
+fun JsonObject?.b(k: String): Boolean =
+    runCatching { this?.get(k)?.asBoolean ?: false }.getOrDefault(false)
+
 fun JsonObject?.arr(k: String): List<JsonElement> =
     this?.get(k)?.takeIf { it.isJsonArray }?.asJsonArray?.toList() ?: emptyList()
 

@@ -35,7 +35,11 @@ import io.github.monkeyddavid09.trackit.data.MoctaleMeter
 import io.github.monkeyddavid09.trackit.data.Store
 import io.github.monkeyddavid09.trackit.data.UserProfile
 import io.github.monkeyddavid09.trackit.ui.C
+import io.github.monkeyddavid09.trackit.data.TraktComment
+import io.github.monkeyddavid09.trackit.data.Universes
+import io.github.monkeyddavid09.trackit.ui.CommentsScreen
 import io.github.monkeyddavid09.trackit.ui.DetailScreen
+import io.github.monkeyddavid09.trackit.ui.UniverseScreen
 import io.github.monkeyddavid09.trackit.ui.EpisodeRow
 import io.github.monkeyddavid09.trackit.ui.Histogram
 import io.github.monkeyddavid09.trackit.data.EpisodeItem
@@ -1212,5 +1216,230 @@ class ScreenshotTest {
             rule.waitForIdle(); Thread.sleep(250)
         }
         shot("51-tablet-chaser-detail-alpha12")
+    }
+    // ---- alpha13: universe explorer + live comments ----
+
+    @Test
+    fun capture_mcuUniverseExplorer() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                val rail = Universes.curatedFor(
+                    movie("Avengers: Doomsday", 90).copy(year = 2026, imdb = "tt21357150"),
+                )!!
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    UniverseScreen(
+                        store, rail, "tt21357150", "Avengers: Doomsday",
+                        onBack = {}, onOpen = {},
+                    )
+                }
+            }
+        }
+        shot("52-mcu-universe-explorer")
+    }
+
+    @Test
+    fun capture_doomsdayDetailUniverse() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                val item = movie("Avengers: Doomsday", 90)
+                    .copy(year = 2026, rating = 8.0, imdb = "tt21357150",
+                        released = "2026-12-18", commentCount = 0)
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    DetailScreen(
+                        store, item, onBack = {}, onOpen = {},
+                        seededRatings = ExternalRatings(imdb = 8.1),
+                        seededFranchise = Franchise(
+                            listOf(Universes.curatedFor(item)!!),
+                        ),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        repeat(7) {
+            rule.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.85f, endY = height * 0.25f, durationMillis = 300)
+            }
+            rule.waitForIdle(); Thread.sleep(250)
+        }
+        shot("53-doomsday-detail-universe")
+    }
+
+    @Test
+    fun capture_theBatmanUniverseOnly() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                val rail = Universes.curatedFor(
+                    movie("The Batman", 91).copy(year = 2022, imdb = "tt1877830"),
+                )!!
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    UniverseScreen(
+                        store, rail, "tt1877830", "The Batman",
+                        onBack = {}, onOpen = {},
+                    )
+                }
+            }
+        }
+        shot("54-the-batman-universe-only")
+    }
+
+    @Test
+    fun capture_liveComments() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    CommentsScreen(
+                        store,
+                        movie("Avengers: Doomsday", 90)
+                            .copy(year = 2026, commentCount = 128),
+                        onBack = {},
+                        seeded = listOf(
+                            TraktComment(
+                                id = 1, comment = "That ending changed everything. " +
+                                    "Best Avengers film since Endgame, easily.",
+                                spoiler = true, likes = 342, replies = 18,
+                                userRating = 9, username = "cinephile99",
+                                name = "Cinephile", vip = true,
+                                createdAt = "2026-12-19T10:00:00.000Z",
+                            ),
+                            TraktComment(
+                                id = 2, comment = "Doom is terrifying. The whole " +
+                                    "theatre went silent in the last act.",
+                                likes = 128, replies = 4, userRating = 10,
+                                username = "marvelfan", name = "Marvel Fan",
+                                createdAt = "2026-12-20T10:00:00.000Z",
+                            ),
+                            TraktComment(
+                                id = 3, comment = "Worth every rupee. Watch it " +
+                                    "on the biggest screen you can find.",
+                                likes = 56, replies = 0, userRating = 8,
+                                username = "dr_example", name = "Example",
+                                createdAt = "2026-12-21T10:00:00.000Z",
+                            ),
+                        ),
+                        seededTotal = 128,
+                    )
+                }
+            }
+        }
+        shot("55-live-comments")
+    }
+
+    @Test
+    fun capture_zeroCommentsComposer() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    CommentsScreen(
+                        store,
+                        movie("An Obscure Film", 92).copy(year = 2026, commentCount = 0),
+                        onBack = {}, seeded = emptyList(), seededTotal = 0,
+                    )
+                }
+            }
+        }
+        shot("56-zero-comments-composer")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi")
+    fun capture_tabletMcuUniverse() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                val rail = Universes.curatedFor(
+                    movie("Avengers: Endgame", 93).copy(year = 2019, imdb = "tt4154796"),
+                )!!
+                Box(Modifier.fillMaxSize().background(C.Bg),
+                    contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                        UniverseScreen(
+                            store, rail, "tt4154796", "Avengers: Endgame",
+                            onBack = {}, onOpen = {},
+                        )
+                    }
+                }
+            }
+        }
+        shot("57-tablet-mcu-universe")
+    }
+    @Test
+    fun capture_fillerBadgesDetail() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                val item = show("Black Clover", 94).copy(
+                    year = 2017, genres = listOf("Animation", "Action"),
+                )
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    DetailScreen(
+                        store, item, onBack = {}, onOpen = {},
+                        seededSeasons = listOf(
+                            io.github.monkeyddavid09.trackit.data.SeasonItem(
+                                number = 1, title = "Season 1", episodeCount = 40,
+                                airedEpisodes = 40,
+                                episodes = (1..40).map { ep ->
+                                    io.github.monkeyddavid09.trackit.data.EpisodeItem(
+                                        season = 1, number = ep,
+                                        title = "Episode $ep", watched = ep <= 16,
+                                    )
+                                },
+                            ),
+                        ),
+                        seededFiller = io.github.monkeyddavid09.trackit.data.FillerInfo(
+                            (1..40).associateWith { ep ->
+                                when (ep) {
+                                    17, 26, 29 -> io.github.monkeyddavid09.trackit.data.FillerType.FILLER
+                                    2, 8, 9 -> io.github.monkeyddavid09.trackit.data.FillerType.MIXED
+                                    34 -> io.github.monkeyddavid09.trackit.data.FillerType.RECAP
+                                    else -> io.github.monkeyddavid09.trackit.data.FillerType.CANON
+                                }
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        repeat(6) {
+            rule.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.85f, endY = height * 0.25f, durationMillis = 300)
+            }
+            rule.waitForIdle(); Thread.sleep(250)
+        }
+        shot("58-filler-badges-detail")
+    }
+
+    @Test
+    fun capture_simklSettings() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    SettingsScreen(store, onBack = {}, onLogin = {}, initialPage = "sync")
+                }
+            }
+        }
+        rule.waitForIdle()
+        repeat(1) {
+            rule.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.85f, endY = height * 0.3f, durationMillis = 300)
+            }
+            rule.waitForIdle(); Thread.sleep(250)
+        }
+        shot("59-settings-simkl-entry")
     }
 }
