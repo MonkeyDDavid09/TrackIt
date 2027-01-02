@@ -90,8 +90,10 @@ private object EnrichCache {
             addProperty("ttl", ttlMs)
             add("data", data)
         }
-        context.getSharedPreferences(file, Context.MODE_PRIVATE)
-            .edit().putString(key, o.toString()).apply()
+        runCatching {
+            context.getSharedPreferences(file, Context.MODE_PRIVATE)
+                .edit().putString(key, o.toString()).apply()
+        }
     }
 }
 
@@ -156,12 +158,12 @@ fun groupOffers(raw: List<ProviderOffer>): List<OfferGroup> {
         if (type == "RENT" || type == "BUY") {
             val priced = offers.filter { it.price != null }
             if (priced.isEmpty()) {
-                kept += offers.maxByOrNull { qualityRank(it.quality) }!!
+                offers.maxByOrNull { qualityRank(it.quality) }?.let { kept += it }
             } else {
                 val cheapest = priced.minByOrNull {
-                    it.price!!.filter { c -> c.isDigit() || c == '.' }.toDoubleOrNull()
+                    it.price?.filter { c -> c.isDigit() || c == '.' }?.toDoubleOrNull()
                         ?: Double.MAX_VALUE
-                }!!
+                } ?: continue
                 kept += cheapest
                 val hd = priced.firstOrNull {
                     qualityLabel(it.quality) == "HD" && it.price != cheapest.price
@@ -169,7 +171,7 @@ fun groupOffers(raw: List<ProviderOffer>): List<OfferGroup> {
                 if (hd != null) kept += hd
             }
         } else {
-            kept += offers.maxByOrNull { qualityRank(it.quality) }!!
+            offers.maxByOrNull { qualityRank(it.quality) }?.let { kept += it }
         }
     }
     fun group(label: String, types: Set<String>) =
@@ -318,7 +320,12 @@ object AvailabilityFetcher {
         },
     )
 
-    suspend fun fetch(context: Context, item: MediaItem, region: String): Availability {
+    /** Alpha12: guarded — failure = honest empty section, never a crash. */
+    suspend fun fetch(context: Context, item: MediaItem, region: String): Availability =
+        guardedSection(context, "availability") { fetchInternal(context, item, region) }
+            ?: Availability(country = regionCountryCode(region))
+
+    private suspend fun fetchInternal(context: Context, item: MediaItem, region: String): Availability {
         val country = regionCountryCode(region)
         val key = "${item.type}:${item.imdb ?: RatingsFetcher.normTitle(item.title)}:" +
             "${item.year ?: 0}:$country"
@@ -561,9 +568,11 @@ fun parseInfoboxMoney(raw: String?): MoneyFigure? {
 fun parseInfobox(wikitext: String?): Pair<MoneyFigure?, MoneyFigure?> {
     if (wikitext.isNullOrBlank()) return null to null
     fun field(name: String): String? {
+        // [ \t]* not \s*: an EMPTY field (The Chaser budget) must not
+        // swallow the next line's value as its own (alpha12 fix).
         val re = Regex(
-            "(?im)^\\s*\\|\\s*$name\\s*=\\s*(.+?)(?=\\n\\s*\\||\\n}}|\\z)",
-            RegexOption.DOT_MATCHES_ALL,
+            "(?im)^\\s*\\|\\s*$name\\s*=[ \t]*((?:[^\\n]|\\n(?!\\s*\\|)(?!}}))+?)" +
+                "(?=\\n\\s*\\||\\n}}|\\z)",
         )
         return re.find(wikitext)?.groupValues?.get(1)?.trim()
     }
@@ -696,7 +705,10 @@ object BoxOfficeFetcher {
         budgetSource = o.s("budgetSource"),
     )
 
-    suspend fun fetch(context: Context, item: MediaItem): BoxOffice? {
+    suspend fun fetch(context: Context, item: MediaItem): BoxOffice? =
+        guardedSection(context, "box-office") { fetchInternal(context, item) }
+
+    private suspend fun fetchInternal(context: Context, item: MediaItem): BoxOffice? {
         if (item.isShow) return null // movies only; section hides for shows
         val imdb = item.imdb?.takeIf { it.startsWith("tt") } ?: return null
         val key = "movie:$imdb"
@@ -923,7 +935,10 @@ object FranchiseFetcher {
         return FranchiseRail("$base series", sortFranchiseMembers(members))
     }
 
-    suspend fun fetch(context: Context, item: MediaItem): Franchise? {
+    suspend fun fetch(context: Context, item: MediaItem): Franchise? =
+        guardedSection(context, "franchise") { fetchInternal(context, item) }
+
+    private suspend fun fetchInternal(context: Context, item: MediaItem): Franchise? {
         val imdb = item.imdb?.takeIf { it.startsWith("tt") } ?: return null
         val key = "${item.type}:$imdb"
         EnrichCache.read(context, "trackit_franchise", key)?.o("data")?.let {
