@@ -1423,7 +1423,7 @@ class ScreenshotTest {
     }
 
     @Test
-    fun capture_simklSettings() {
+    fun capture_syncSettingsTraktOnly() {
         org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
         rule.setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
@@ -1440,6 +1440,30 @@ class ScreenshotTest {
             }
             rule.waitForIdle(); Thread.sleep(250)
         }
-        shot("59-settings-simkl-entry")
+        shot("59-settings-sync-trakt-only")
+    }
+
+    @Test
+    fun capture_narutoFillerDetailAlpha14() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                val item = show("Naruto", 95).copy(
+                    year = 2002, genres = listOf("Animation", "Action"),
+                    airedEpisodes = 220, totalEps = 220, watchedEps = 135,
+                ).apply { nextSeason = 1; nextEpisode = 136 }
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    DetailScreen(
+                        store, item, onBack = {}, onOpen = {},
+                        seededFiller = io.github.monkeyddavid09.trackit.data
+                            .bundledFiller("naruto"),
+                        seededBoxOffice = null,
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        shot("60-naruto-filler-detail")
     }
 }
