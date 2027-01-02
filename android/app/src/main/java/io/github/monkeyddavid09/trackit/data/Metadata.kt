@@ -104,7 +104,10 @@ object MetadataFetcher {
         )
     }
 
-    suspend fun fetch(context: Context, item: MediaItem): TmdbMetadata? {
+    suspend fun fetch(context: Context, item: MediaItem): TmdbMetadata? =
+        guardedSection(context, "metadata") { fetchInternal(context, item) }
+
+    private suspend fun fetchInternal(context: Context, item: MediaItem): TmdbMetadata? {
         val imdbId = item.imdb?.takeIf { it.startsWith("tt") } ?: return null
         val prefs = context.getSharedPreferences("trackit_metadata", Context.MODE_PRIVATE)
         val key = "${item.type}:$imdbId"
