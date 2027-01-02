@@ -127,6 +127,9 @@ fun moctaleSlugVariants(item: MediaItem): List<String> {
         }
         for (st in stems) {
             out += "$st-${item.year}"
+            // Moctale year can differ by one (Aakasamlo: Trakt 2025,
+            // Moctale slug -2026) — alpha14.
+            item.year?.let { y -> out += "$st-${y + 1}"; out += "$st-${y - 1}" }
             out += st
         }
     }
@@ -163,13 +166,45 @@ fun parseMoctaleSearchSlugs(html: String, item: MediaItem): List<String> {
 private fun pctValue(raw: String): Int =
     if (raw.trim() == "<1") -1 else (raw.trim().toIntOrNull() ?: 0).coerceIn(0, 100)
 
-/** Parse the meter from page HTML/text. Returns null when absent,
- *  "No Reviews Yet", or all-zero. Pure function (unit-tested). */
+/** Parse one meter snippet, order-independent, comma format:
+ *  "Moctale Meter, 87%, 9375/10787 Votes, Perfection, 87%,
+ *   Go for it, 13%, Timepass, <1%, Skip, <1%" (real format,
+ *  verified from search index 2027-01-02). Alpha13 regex required
+ *  "Perfection 87%" (no comma) in visible text only — the canonical
+ *  string lives in an aria-label / RSC script payload, which the
+ *  old tag/script stripping destroyed. That is why NO item loaded. */
+fun parseMoctaleSnippet(snippet: String, url: String): MoctaleMeter? {
+    val t = snippet.replace("\\u003c", "<").replace("\\\"", "\"")
+        .replace("&lt;", "<").replace("&amp;", "&")
+    if (!t.contains("Moctale Meter", ignoreCase = true)) return null
+    fun cat(label: String): Int? = Regex(
+        label + "[^0-9<]{0,4}(<1|\\d+)\\s*%", RegexOption.IGNORE_CASE,
+    ).find(t)?.groupValues?.get(1)?.let { pctValue(it) }
+    val perfection = cat("Perfection") ?: return null
+    val goForIt = cat("Go for it") ?: return null
+    val timepass = cat("Timepass") ?: return null
+    val skip = cat("Skip") ?: return null
+    if (maxOf(perfection, goForIt, timepass, skip) <= 0) return null
+    val votes = Regex("([\\d,]+)\\s*/\\s*([\\d,]+)\\s*Votes", RegexOption.IGNORE_CASE)
+        .find(t)
+    val votesFor = votes?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull() ?: 0
+    val votesTotal = votes?.groupValues?.get(2)?.replace(",", "")?.toIntOrNull() ?: 0
+    if (votesTotal <= 0) return null
+    return MoctaleMeter(perfection, goForIt, timepass, skip, votesFor, votesTotal, url)
+}
+
+/** Parse the meter from page HTML/text: raw snippets first
+ *  (aria-label / RSC script / JSON), stripped visible text second. */
 fun parseMoctaleMeter(html: String, url: String): MoctaleMeter? {
-    // Strip tags + collapse whitespace; also unescape the RSC flight
-    // payload quoting so the same pattern matches embedded JSON text.
+    var idx = 0
+    while (true) {
+        val at = html.indexOf("Moctale Meter", idx, ignoreCase = true)
+        if (at < 0) break
+        val snippet = html.substring(at, minOf(html.length, at + 500))
+        parseMoctaleSnippet(snippet, url)?.let { return it }
+        idx = at + 12
+    }
     val text = html
-        // Protect literal "<1%" (WebView innerText) from the tag stripper.
         .replace("<1%", "\u0001%")
         .replace(Regex("<script[\\s\\S]*?</script>"), " ")
         .replace(Regex("<style[\\s\\S]*?</style>"), " ")
@@ -179,29 +214,12 @@ fun parseMoctaleMeter(html: String, url: String): MoctaleMeter? {
         .replace("\\\"", "\"")
         .replace("\u0001%", "<1%")
         .replace(Regex("\\s+"), " ")
-    if (text.contains("Just a moment", ignoreCase = true) &&
-        text.contains("Cloudflare", ignoreCase = true)
-    ) return null
-    val re = Regex(
-        """Moctale Meter,?\s*(?:(<1|\d+)%\s*,\s*([\d,]+)\s*/\s*([\d,]+)\s*Votes|No Reviews Yet)\s*,?\s*Perfection\s*(<1|\d+)%\s*,?\s*Go for it\s*(<1|\d+)%\s*,?\s*Timepass\s*(<1|\d+)%\s*,?\s*Skip\s*(<1|\d+)%""",
-        RegexOption.IGNORE_CASE,
+    if (text.contains("Just a moment", ignoreCase = true)) return null
+    val at = text.indexOf("Moctale Meter", ignoreCase = true)
+    if (at < 0) return null
+    return parseMoctaleSnippet(
+        text.substring(at, minOf(text.length, at + 500)), url,
     )
-    // Loose form for rendered innerText (labels/values on separate
-    // lines, punctuation varies): same fields, \D* between them.
-    val loose = Regex(
-        """Moctale Meter\D*?(<1|\d+)%\D*?([\d,]+)\s*/\s*([\d,]+)\s*Votes\D*?Perfection\D*?(<1|\d+)%\D*?Go for it\D*?(<1|\d+)%\D*?Timepass\D*?(<1|\d+)%\D*?Skip\D*?(<1|\d+)%""",
-        RegexOption.IGNORE_CASE,
-    )
-    val m = re.find(text) ?: loose.find(text) ?: return null
-    val perfection = pctValue(m.groupValues[4])
-    val goForIt = pctValue(m.groupValues[5])
-    val timepass = pctValue(m.groupValues[6])
-    val skip = pctValue(m.groupValues[7])
-    if (maxOf(perfection, goForIt, timepass, skip) <= 0) return null
-    val votesFor = m.groupValues[2].replace(",", "").toIntOrNull() ?: 0
-    val votesTotal = m.groupValues[3].replace(",", "").toIntOrNull() ?: 0
-    if (votesTotal <= 0) return null // "No Reviews Yet" state = no data
-    return MoctaleMeter(perfection, goForIt, timepass, skip, votesFor, votesTotal, url)
 }
 
 /** Title/year guard: the fetched page must actually be this title
@@ -274,7 +292,7 @@ object MoctaleFetcher {
         .build()
 
     private const val POSITIVE_CACHE_MS = 7L * 24 * 60 * 60 * 1000
-    private const val NEGATIVE_CACHE_MS = 24L * 60 * 60 * 1000
+    private const val NEGATIVE_CACHE_MS = 60L * 60 * 1000 // challenge failures retry soon
 
     suspend fun fetch(context: Context, item: MediaItem): MoctaleMeter? =
         guardedSection(context, "moctale") { fetchInternal(context, item) }
@@ -314,45 +332,33 @@ object MoctaleFetcher {
                     )
                 }
                 if (!o.has("perfection") && !o.has("singleScore") &&
-                    age < NEGATIVE_CACHE_MS && o.i("v") >= 13
+                    age < NEGATIVE_CACHE_MS && o.i("v") >= 14
                 ) return null
             }
         }
 
-        // Candidate order: previously validated slug first, then
-        // generated variants. Direct fetch each (cheap), validating
-        // title/year; Cloudflare-blocked fetches fall through to
-        // the WebView on the best candidate + site search.
+        // Alpha14: direct fetch is Cloudflare-challenged (403
+        // Cf-Mitigated) for every UA — one probe only, then straight
+        // to the attached WebView which can pass the challenge.
+        // Slug discovery happens INSIDE the cleared WebView (search
+        // page), because plain-HTTP search always 403s (alpha13 bug).
         val candidates = (listOfNotNull(cachedValidatedUrl) + variants)
             .distinct()
         var meter: MoctaleMeter? = null
         var validatedUrl: String? = cachedValidatedUrl
-        for (candidate in candidates.take(8)) {
-            val html = directFetch(candidate) ?: continue
-            if (!moctalePageMatches(html, item)) continue
-            validatedUrl = candidate
-            meter = parseMoctaleMeter(html, candidate)
-                ?: parseMoctaleSingleScore(html, candidate)
-            if (meter != null) break
+        val probe = directFetch(candidates.first())
+        if (probe != null && moctalePageMatches(probe, item)) {
+            validatedUrl = candidates.first()
+            meter = parseMoctaleMeter(probe, candidates.first())
+                ?: parseMoctaleSingleScore(probe, candidates.first())
         }
         if (meter == null) {
-            // Site search fallback: find the real slug, then load it.
-            val searchHtml = directFetch(moctaleSearchUrl(item))
-            val found = searchHtml?.let { parseMoctaleSearchSlugs(it, item) }
-                ?.firstOrNull()
-                ?.let { "https://www.moctale.in/content/$it" }
-            val webViewUrl = found ?: validatedUrl ?: candidates.first()
-            meter = fetchViaWebView(context, item, webViewUrl)
+            meter = fetchViaWebView(context, item, candidates)
             if (meter != null) validatedUrl = meter.url
-            else if (found != null) validatedUrl = found
         }
-
-        // Cache positive 7d; blocked/missing 1d (no retry storm).
-        // The validated/corrected slug is cached either way so the
-        // link-out never guesses again.
         val o = JsonObject().apply {
             addProperty("ts", System.currentTimeMillis())
-            addProperty("v", 13)
+            addProperty("v", 14)
             (meter?.url ?: validatedUrl)?.let { addProperty("url", it) }
             meter?.let {
                 addProperty("perfection", it.perfection)
@@ -372,11 +378,6 @@ object MoctaleFetcher {
         withContext(Dispatchers.IO) {
             runCatching {
                 val req = Request.Builder().url(url)
-                    .header(
-                        "User-Agent",
-                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-                            "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36",
-                    )
                     .header("Accept", "text/html,application/xhtml+xml")
                     .header("Accept-Language", "en-IN,en;q=0.9")
                     .build()
@@ -387,28 +388,38 @@ object MoctaleFetcher {
         }
 
     /**
-     * Load the Moctale page in a hidden WebView and extract the meter
-     * from document.body.innerText. Polls a few times after load (the
-     * Cloudflare challenge reloads the page once it passes), validates
-     * title/year from document.title + og:title + body text, always
-     * destroys the WebView, and times out honestly (null -> link-out).
+     * Alpha14 WebView that can actually pass Cloudflare (alpha13
+     * failed on every item): attached to the activity window with
+     * real size (near-invisible), third-party cookies ON (challenge
+     * iframe is challenges.cloudflare.com), default WebView UA
+     * (spoofed Chrome/126 disagreed with client hints = bot signal),
+     * images allowed, single-flight 1.2s polling up to 55s with
+     * challenge pages not counting as attempts, targeted extraction
+     * (aria-labels + ld+json + meter snippets only — no full HTML),
+     * in-WebView site search when the guessed slug is wrong, then
+     * next candidates. cf_clearance persists via CookieManager.
      */
     private suspend fun fetchViaWebView(
-        context: Context, item: MediaItem, url: String,
-    ): MoctaleMeter? = withTimeoutOrNull(30_000L) {
+        context: Context, item: MediaItem, candidates: List<String>,
+    ): MoctaleMeter? = withTimeoutOrNull(60_000L) {
         suspendCancellableCoroutine { cont ->
             val handler = Handler(Looper.getMainLooper())
             var webView: WebView? = null
             var finished = false
-            var attempts = 0
+            var candidateIdx = 0
+            var searched = false
+            var realPagePolls = 0
+            var currentUrl = candidates.firstOrNull() ?: return@suspendCancellableCoroutine
 
             fun finish(meter: MoctaleMeter?) {
                 if (finished) return
                 finished = true
                 handler.post {
                     runCatching {
+                        CookieManager.getInstance().flush()
                         webView?.stopLoading()
-                        webView?.loadUrl("about:blank")
+                        (webView?.parent as? android.view.ViewGroup)
+                            ?.removeView(webView)
                         webView?.destroy()
                     }
                     webView = null
@@ -416,16 +427,36 @@ object MoctaleFetcher {
                 if (cont.isActive) cont.resume(meter)
             }
 
+            fun loadNext() {
+                candidateIdx++
+                realPagePolls = 0
+                if (candidateIdx >= minOf(candidates.size, 4)) {
+                    finish(null); return
+                }
+                currentUrl = candidates[candidateIdx]
+                webView?.loadUrl(currentUrl)
+            }
+
             fun extract() {
                 val wv = webView ?: return finish(null)
                 if (finished) return
-                attempts++
-                val js = "(function(){var og=document.querySelector(" +
-                    "'meta[property=\"og:title\"]');" +
-                    "return JSON.stringify({title:document.title||''," +
-                    "og:og?og.content:''," +
-                    "html:document.documentElement?document.documentElement.innerHTML:''," +
-                    "text:document.body?document.body.innerText:''});})()"
+                val js = "(function(){var out={url:location.href," +
+                    "title:document.title||'',labels:[],ld:[],snips:[],links:[]};" +
+                    "document.querySelectorAll('[aria-label*=\"Moctale Meter\" i]," +
+                    "[title*=\"Moctale Meter\" i]')" +
+                    ".forEach(function(e){out.labels.push(" +
+                    "e.getAttribute('aria-label')||e.getAttribute('title')||'');});" +
+                    "document.querySelectorAll('script[type=\"application/ld+json\"]')" +
+                    ".forEach(function(s){out.ld.push(s.textContent.slice(0,2500));});" +
+                    "var t=document.body?document.body.textContent:'';" +
+                    "var i=t.indexOf('Moctale Meter');" +
+                    "if(i>=0)out.snips.push(t.slice(i,i+400));" +
+                    "document.querySelectorAll('script').forEach(function(s){" +
+                    "var j=s.textContent.indexOf('Moctale Meter');" +
+                    "if(j>=0)out.snips.push(s.textContent.slice(Math.max(0,j-30),j+400));});" +
+                    "document.querySelectorAll('a[href*=\"/content/\"]')" +
+                    ".forEach(function(a){out.links.push(a.getAttribute('href'));});" +
+                    "out.head=t.slice(0,1500);return JSON.stringify(out);})()"
                 runCatching {
                     wv.evaluateJavascript(js) { raw ->
                         if (finished) return@evaluateJavascript
@@ -434,52 +465,110 @@ object MoctaleFetcher {
                                 .takeIf { it.isJsonPrimitive }?.asString
                             inner?.let { JsonParser.parseString(it).asJsonObject }
                         }.getOrNull()
-                        val text = payload?.s("text") ?: ""
                         val title = payload?.s("title") ?: ""
-                        val og = payload?.s("og") ?: ""
-                        val html = payload?.s("html") ?: ""
-                        val titleOk = moctaleTextMatches("$title $og $text", item)
-                        val meter = if (titleOk) {
-                            parseMoctaleMeter(text, url)
-                                ?: parseMoctaleMeter(html, url)
-                                ?: parseMoctaleSingleScore(html, url)
-                        } else {
-                            null
+                        val pageUrl = payload?.s("url") ?: currentUrl
+                        val challenge = title.contains("Just a moment", true) ||
+                            pageUrl.contains("challenges.cloudflare.com")
+                        if (challenge) {
+                            // Wait for clearance; do not burn attempts.
+                            handler.postDelayed({ extract() }, 1500)
+                            return@evaluateJavascript
+                        }
+                        val labels = payload.arr("labels").mapNotNull {
+                            runCatching { it.asString }.getOrNull()
+                        }
+                        val snips = payload.arr("snips").mapNotNull {
+                            runCatching { it.asString }.getOrNull()
+                        }
+                        val head = payload?.s("head") ?: ""
+                        val titleOk = moctaleTextMatches("$title $head", item) ||
+                            labels.isNotEmpty()
+                        var meter: MoctaleMeter? = null
+                        if (titleOk) {
+                            for (snip in labels + snips) {
+                                meter = parseMoctaleSnippet(snip, pageUrl)
+                                if (meter != null) break
+                            }
+                            if (meter == null) {
+                                for (ld in payload.arr("ld")) {
+                                    val ldText = runCatching { ld.asString }
+                                        .getOrNull() ?: continue
+                                    meter = parseMoctaleSingleScore(ldText, pageUrl)
+                                    if (meter != null) break
+                                }
+                            }
                         }
                         when {
                             meter != null -> finish(meter)
-                            // Challenge page or still rendering: poll again.
-                            attempts < 6 -> handler.postDelayed({ extract() }, 2500)
-                            else -> finish(null)
+                            pageUrl.contains("/search") -> {
+                                val hrefs = payload.arr("links").joinToString(" ") {
+                                    runCatching { it.asString }.getOrNull() ?: ""
+                                }
+                                val slug = parseMoctaleSearchSlugs(hrefs, item)
+                                    .firstOrNull()
+                                if (slug != null) {
+                                    currentUrl = "https://www.moctale.in/content/$slug"
+                                    realPagePolls = 0
+                                    wv.loadUrl(currentUrl)
+                                    handler.postDelayed({ extract() }, 2500)
+                                } else loadNext().also {
+                                    if (!finished) handler.postDelayed({ extract() }, 2500)
+                                }
+                            }
+                            else -> {
+                                realPagePolls++
+                                when {
+                                    // Page still rendering meter.
+                                    realPagePolls < 5 ->
+                                        handler.postDelayed({ extract() }, 1500)
+                                    // Wrong slug / no meter: search in
+                                    // the cleared WebView once.
+                                    !searched -> {
+                                        searched = true
+                                        realPagePolls = 0
+                                        wv.loadUrl(moctaleSearchUrl(item))
+                                        handler.postDelayed({ extract() }, 3000)
+                                    }
+                                    else -> {
+                                        loadNext()
+                                        if (!finished) {
+                                            handler.postDelayed({ extract() }, 2500)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }.onFailure {
-                    if (attempts < 6) handler.postDelayed({ extract() }, 2500)
-                    else finish(null)
+                    handler.postDelayed({ extract() }, 2000)
                 }
             }
 
             cont.invokeOnCancellation { finish(null) }
             handler.post {
                 runCatching {
-                    CookieManager.getInstance().setAcceptCookie(true)
+                    val cm = CookieManager.getInstance()
+                    cm.setAcceptCookie(true)
                     val wv = WebView(context)
                     webView = wv
+                    cm.setAcceptThirdPartyCookies(wv, true)
                     wv.settings.javaScriptEnabled = true
                     wv.settings.domStorageEnabled = true
-                    wv.settings.blockNetworkImage = true
-                    wv.settings.userAgentString =
-                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-                            "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+                    wv.settings.blockNetworkImage = false
+                    // Default UA minus "; wv" so UA/client-hints agree.
+                    wv.settings.userAgentString = wv.settings.userAgentString
+                        .replace("; wv", "")
+                    wv.alpha = 0.02f
+                    // Attach with real size: detached 0x0 WebViews
+                    // fail managed challenges + innerText layout.
+                    val activity = context as? android.app.Activity
+                    val decor = activity?.window?.decorView
+                        as? android.view.ViewGroup
+                    decor?.addView(
+                        wv,
+                        android.view.ViewGroup.LayoutParams(720, 1280),
+                    )
                     wv.webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, pageUrl: String?) {
-                            // Let the meter render / challenge settle.
-                            handler.postDelayed({ extract() }, 2000)
-                        }
-
-                        // Alpha12: a WebView renderer death must NEVER
-                        // close the app (default behaviour kills the
-                        // process). Report failure, section link-outs.
                         override fun onRenderProcessGone(
                             view: WebView?,
                             detail: android.webkit.RenderProcessGoneDetail?,
@@ -487,17 +576,9 @@ object MoctaleFetcher {
                             finish(null)
                             return true
                         }
-
-                        override fun onReceivedError(
-                            view: WebView?, request: WebResourceRequest?,
-                            error: WebResourceError?,
-                        ) {
-                            if (request?.isForMainFrame == true && attempts >= 2) {
-                                finish(null)
-                            }
-                        }
                     }
-                    wv.loadUrl(url)
+                    wv.loadUrl(currentUrl)
+                    handler.postDelayed({ extract() }, 3000)
                 }.onFailure { finish(null) }
             }
         }
