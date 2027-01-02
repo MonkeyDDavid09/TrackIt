@@ -2,8 +2,8 @@ package io.github.monkeyddavid09.trackit.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -373,10 +374,13 @@ fun LibraryScreen(
             AnimatedContent(
                 targetState = topLabel to if (top == 1) showTabs.getOrElse(showTab) { "Watching" }
                     else movieTabs.getOrElse(movieTab) { "Watchlist" },
+                // Alpha18: slide both-ways ghosted/overlapped pages
+                // mid-swipe; crossfade on solid bg, clipped.
                 transitionSpec = {
-                    slideInHorizontally(tween(300)) { it } togetherWith
-                        slideOutHorizontally(tween(300)) { -it }
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(120))
                 },
+                modifier = Modifier.fillMaxSize().background(C.Bg)
+                    .clipToBounds(),
                 label = "library",
             ) { (t, tab) ->
                 when {
@@ -421,7 +425,7 @@ fun LibraryScreen(
 @Composable
 fun PullRefresh(store: Store, content: @Composable () -> Unit) {
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
-        isRefreshing = store.refreshing,
+        isRefreshing = store.pullRefreshing,
         onRefresh = { store.refresh() },
         modifier = Modifier.fillMaxSize(),
     ) { content() }
