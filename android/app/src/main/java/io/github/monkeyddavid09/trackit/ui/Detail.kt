@@ -483,6 +483,13 @@ fun DetailScreen(
                             Chip(it, Color(0xFF4A2410), Color(0xFFF59E0B))
                         }
                         item.network?.let { Chip(it, Color(0xFF2C2C2E), Color.White) }
+                        // Alpha14: filler mentioned right in the header.
+                        if (item.isShow && filler != null && !filler!!.isEmpty) {
+                            Chip(
+                                "${filler!!.fillerPercent}% filler",
+                                Color(0xFF4A2410), Color(0xFFF59E0B),
+                            )
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -498,6 +505,40 @@ fun DetailScreen(
                         },
                         color = C.Muted, fontSize = 13.sp,
                     )
+                }
+            }
+            // Next-episode filler warning (alpha14).
+            if (item.isShow && filler != null && !filler!!.isEmpty &&
+                item.nextSeason != null && item.nextEpisode != null
+            ) {
+                val counts = seasons.associate {
+                    it.number to maxOf(it.episodeCount, it.airedEpisodes)
+                }
+                val nextType = filler!!.typeFor(
+                    io.github.monkeyddavid09.trackit.data.absoluteEpisode(
+                        item.nextSeason!!, item.nextEpisode!!, counts,
+                    )
+                )
+                if (nextType == FillerType.FILLER ||
+                    nextType == FillerType.RECAP || nextType == FillerType.MIXED
+                ) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF4A2410))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "⚠ Next episode S${item.nextSeason}E${item.nextEpisode} " +
+                                "is ${nextType.label.lowercase()} · " +
+                                "${filler!!.fillerCount} filler of " +
+                                "${filler!!.total} eps (${filler!!.fillerPercent}%)",
+                            color = Color(0xFFF59E0B), fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(16.dp))
