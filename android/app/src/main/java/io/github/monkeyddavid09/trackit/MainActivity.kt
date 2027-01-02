@@ -90,6 +90,8 @@ sealed interface Screen {
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Alpha10: repair poisoned alpha9 prefs before anything reads them.
+        io.github.monkeyddavid09.trackit.data.PrefsSanitizer.sanitize(this)
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(
@@ -149,12 +151,16 @@ fun TrackItApp() {
         )
     }
     val backStack = remember { mutableListOf<Screen>() }
+    // Slide direction: push slides left, pop (back) slides right.
+    var popping by remember { mutableStateOf(false) }
 
     fun navigate(next: Screen) {
+        popping = false
         backStack.add(screen)
         screen = next
     }
     fun back() {
+        popping = true
         screen = if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex)
         else Screen.Library
     }
@@ -164,6 +170,7 @@ fun TrackItApp() {
             browsing = false
             return
         }
+        popping = false
         backStack.clear()
         screen = next
     }
@@ -209,9 +216,15 @@ fun TrackItApp() {
             AnimatedContent(
                 targetState = screen,
                 transitionSpec = {
-                    // Clean full slide, no crossfade ghost-overlap.
-                    slideInHorizontally(tween(300)) { it } togetherWith
-                        slideOutHorizontally(tween(300)) { -it }
+                    // Clean full slide, no crossfade ghost-overlap;
+                    // reverse direction when popping (back gesture).
+                    if (popping) {
+                        slideInHorizontally(tween(300)) { -it } togetherWith
+                            slideOutHorizontally(tween(300)) { it }
+                    } else {
+                        slideInHorizontally(tween(300)) { it } togetherWith
+                            slideOutHorizontally(tween(300)) { -it }
+                    }
                 },
                 label = "screen",
             ) { current ->

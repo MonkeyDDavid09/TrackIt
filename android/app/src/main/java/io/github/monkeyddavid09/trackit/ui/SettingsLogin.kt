@@ -2,6 +2,7 @@ package io.github.monkeyddavid09.trackit.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -155,7 +156,7 @@ fun SettingsScreen(
     val entries = listOf(
         SettingEntry(Icons.Filled.Sync, "Sync & backup", "Trakt, Simkl, MDBList, WeTrakr, local backup", "sync"),
         SettingEntry(Icons.Filled.SwapVert, "Import & export", "TV Time, Trakt, Simkl, Letterboxd, IMDb, any file", "import"),
-        SettingEntry(Icons.Filled.Palette, "Appearance & display", "Theme, accent color, seasonal themes, app icon", "appearance"),
+        SettingEntry(Icons.Filled.Palette, "Appearance & display", "Theme, accent color, seasonal themes, display", "appearance"),
         SettingEntry(Icons.Filled.Tune, "Customization", "Default tab, content types, reorder sections", "custom"),
         SettingEntry(Icons.Filled.Public, "Language & region", "Language, region, 24-hour time, anime titles", "language"),
         SettingEntry(Icons.Filled.Settings, "Tracking & content", "Show specials, track progress as, hide caught up", "tracking"),
@@ -165,6 +166,14 @@ fun SettingsScreen(
         SettingEntry(Icons.Filled.Settings, "Storage", "Image cache and library data", "storage"),
         SettingEntry(Icons.Filled.Settings, "Support & about", "Version, feedback, licenses", "support"),
     )
+
+    // Alpha10 back stack: settings subpage -> settings root -> profile.
+    // Without this, back in a subpage fell through to the activity-level
+    // handler and jumped straight to Profile.
+    BackHandler(enabled = page != null) { page = null }
+    BackHandler(enabled = page == null && searching) {
+        searching = false; query = ""
+    }
 
     if (page != null) {
         SettingsSubPage(store, page!!, onBack = { page = null }, onLogin = onLogin)
@@ -245,7 +254,7 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(20.dp))
             Text(
-                "TrackIt 2.0.0-alpha9",
+                "TrackIt 2.0.0-alpha10",
                 color = C.Muted2, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 22.dp),
             )
@@ -681,11 +690,11 @@ private fun AppearancePage(store: Store, toast: (String) -> Unit) {
     )
     Row(
         Modifier.fillMaxWidth().padding(vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         accents.forEach { (name, color) ->
             Box(
-                Modifier.size(38.dp).clip(CircleShape).background(color)
+                Modifier.size(34.dp).clip(CircleShape).background(color)
                     .border(
                         if (store.accentName == name) 3.dp else 1.dp,
                         if (store.accentName == name) C.Text else C.Line, CircleShape,
@@ -716,14 +725,8 @@ private fun AppearancePage(store: Store, toast: (String) -> Unit) {
             store.seasonalTheme = season; store.savePref("seasonal_theme", season)
         }
     }
-    SettingSectionLabel("App icon")
-    listOf("Default", "Pink", "Green", "Mono").forEach { icon ->
-        SettingChoiceRow("Icon: $icon", store.appIcon == icon) {
-            store.appIcon = icon; store.savePref("app_icon", icon)
-            switchAppIcon(context, icon)
-            toast("App icon set to $icon — check your launcher")
-        }
-    }
+    // Alpha10: app-icon variants removed — alias switching broke launch
+    // on Realme. The launcher icon is fixed; nothing to choose here.
     SettingSectionLabel("Display")
     SettingToggleRow("Liquid Glass", "Translucent glass cards and bottom bar",
         store.liquidGlass) {
@@ -767,27 +770,6 @@ private fun AppearancePage(store: Store, toast: (String) -> Unit) {
             thumbColor = C.Accent, activeTrackColor = C.Accent,
         ),
     )
-}
-
-private fun switchAppIcon(context: android.content.Context, icon: String) {
-    val pm = context.packageManager
-    val aliases = mapOf(
-        "Default" to ".IconDefault", "Pink" to ".IconPink",
-        "Green" to ".IconGreen", "Mono" to ".IconMono",
-    )
-    aliases.forEach { (name, alias) ->
-        runCatching {
-            pm.setComponentEnabledSetting(
-                android.content.ComponentName(context.packageName, context.packageName + alias),
-                if (name == icon) {
-                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                } else {
-                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                },
-                android.content.pm.PackageManager.DONT_KILL_APP,
-            )
-        }
-    }
 }
 
 @Composable
@@ -942,7 +924,7 @@ private fun NotificationsPage(store: Store, ensurePermission: () -> Unit) {
         })
     SettingToggleRow("Watchlist not started", "Weekly nudge for unstarted watchlist titles",
         store.notifWatchlist, toggle {
-            store.notifWatchlist = it; store.savePref("notif_watchlist", it)
+            store.notifWatchlist = it; store.savePref("notif_watchlist_enabled", it)
         })
     SettingToggleRow("Availability", "When a watchlist movie releases",
         store.notifAvailability, toggle {
@@ -1011,7 +993,7 @@ private fun StoragePage(store: Store, toast: (String) -> Unit) {
 @Composable
 private fun SupportPage(store: Store) {
     val context = LocalContext.current
-    SettingTextRow("TrackIt 2.0.0-alpha9", "Movie & show tracking, Cinopsys-style")
+    SettingTextRow("TrackIt 2.0.0-alpha10", "Movie & show tracking, Cinopsys-style")
     SettingActionRow("GitHub — MonkeyDDavid09/TrackIt") {
         runCatching {
             context.startActivity(

@@ -50,7 +50,7 @@ object MetadataFetcher {
     private suspend fun getJson(url: String): JsonObject? = withContext(Dispatchers.IO) {
         runCatching {
             val req = Request.Builder().url(url)
-                .header("User-Agent", "TrackIt/2.0.0-alpha9 (Android)")
+                .header("User-Agent", "TrackIt/2.0.0-alpha10 (Android)")
                 .header("Accept", "application/json")
                 .build()
             http.newCall(req).execute().use { resp ->

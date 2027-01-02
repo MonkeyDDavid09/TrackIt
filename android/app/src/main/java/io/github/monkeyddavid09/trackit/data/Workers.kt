@@ -69,6 +69,7 @@ class NotifyWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        PrefsSanitizer.sanitize(applicationContext)
         val prefs = applicationContext
             .getSharedPreferences("trackit_prefs", Context.MODE_PRIVATE)
         // Respect "when to notify": only fire at/after the chosen hour,
@@ -129,10 +130,10 @@ class NotifyWorker(context: Context, params: WorkerParameters) :
                         parts[0].hashCode())
                 }
         }
-        if (prefs.getBoolean("notif_watchlist", false) &&
+        if (prefs.getBoolean("notif_watchlist_enabled", false) &&
             LocalDate.now().dayOfWeek.value == 1 && oncePerDay("watchlist")
         ) {
-            val stale = (prefs.getString("notif_watchlist", "") ?: "")
+            val stale = (prefs.getString("notif_watchlist_titles", "") ?: "")
                 .split("|").filter { it.isNotBlank() }
             if (stale.isNotEmpty()) {
                 post("Watchlist waiting", "${stale.first()} and ${stale.size - 1} more not started",
@@ -175,12 +176,13 @@ class BackupWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        PrefsSanitizer.sanitize(applicationContext)
         val prefs = applicationContext
             .getSharedPreferences("trackit_prefs", Context.MODE_PRIVATE)
         val folderUri = prefs.getString("backup_folder", null) ?: return Result.success()
         val snapshot = prefs.getString("backup_snapshot", null) ?: return Result.success()
         return runCatching {
-            val folder = DocumentFile.fromTreeUri(applicationContext, Uri.parse(folderUri))
+            val folder = runCatching { DocumentFile.fromTreeUri(applicationContext, Uri.parse(folderUri)) }.getOrNull()
                 ?: return Result.success()
             val name = "trackit-backup-${LocalDate.now()}.json"
             folder.findFile(name)?.delete()

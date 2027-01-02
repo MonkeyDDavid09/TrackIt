@@ -24,6 +24,13 @@ class Store(context: Context) {
     val trakt = TraktClient(secure)
     private val db = TrackItDb.get(context)
     private val prefs = context.getSharedPreferences("trackit_prefs", Context.MODE_PRIVATE)
+
+    init {
+        // Alpha10: repair poisoned alpha9 prefs (notif_watchlist key
+        // collision crash loop) BEFORE any typed read below.
+        PrefsSanitizer.sanitize(context)
+    }
+
     val scope = CoroutineScope(Dispatchers.Main)
 
     var loggedIn by mutableStateOf(trakt.isLoggedIn)
@@ -115,7 +122,7 @@ class Store(context: Context) {
     var notifEpisodes by mutableStateOf(prefs.getBoolean("notif_episodes", false))
     var notifMovies by mutableStateOf(prefs.getBoolean("notif_movies", false))
     var notifOnHold by mutableStateOf(prefs.getBoolean("notif_onhold", false))
-    var notifWatchlist by mutableStateOf(prefs.getBoolean("notif_watchlist", false))
+    var notifWatchlist by mutableStateOf(prefs.getBoolean("notif_watchlist_enabled", false))
     var notifAvailability by mutableStateOf(prefs.getBoolean("notif_availability", false))
     var notifFollowed by mutableStateOf(prefs.getBoolean("notif_followed", false))
     var notifNowPlaying by mutableStateOf(prefs.getBoolean("notif_nowplaying", false))
@@ -127,7 +134,7 @@ class Store(context: Context) {
 
     private fun orderPref(key: String, default: List<String>): List<String> {
         val saved = (prefs.getString(key, "") ?: "").split(",").filter { it.isNotBlank() }
-        val merged = saved.filter { it in default } + default.filter { it !in saved }
+        val merged = saved.filter { it in default }.distinct() + default.filter { it !in saved }
         return merged
     }
     var contentOrder by mutableStateOf(orderPref("order_content", listOf("Movies", "Shows", "Lists")))
@@ -142,7 +149,7 @@ class Store(context: Context) {
         orderPref("order_profile", listOf("Statistics", "Ratings", "Watch History", "Watched", "Watchlist", "Favourites"))
     )
     var ratingsOrder by mutableStateOf(
-        orderPref("order_ratings", listOf("Trakt", "IMDb", "Metacritic", "Rotten Tomatoes", "AniList", "TVmaze", "You"))
+        orderPref("order_ratings", PrefsSanitizer.ORDER_DEFAULTS.getValue("order_ratings"))
     )
     var detailSectionOrder by mutableStateOf(
         orderPref(
@@ -171,8 +178,10 @@ class Store(context: Context) {
 
     fun toggleContentType(name: String) {
         contentHidden = if (name in contentHidden) contentHidden - name else contentHidden + name
-        // Never hide everything: keep at least one content type visible.
-        if (contentOrder.all { it in contentHidden }) contentHidden = contentHidden - name
+        // Never hide everything: at least one of Movies/Shows stays visible.
+        if ("Movies" in contentHidden && "Shows" in contentHidden) {
+            contentHidden = contentHidden - name
+        }
         savePref("content_hidden", contentHidden.joinToString(","))
     }
 
@@ -1440,7 +1449,7 @@ class Store(context: Context) {
                 .putString("notif_inprogress", inProgress.joinToString("|") {
                     "${it.title}::${it.lastWatchedAt ?: ""}::S${it.nextSeason ?: 0}E${it.nextEpisode ?: 0}"
                 })
-                .putString("notif_watchlist", watchlistStale.joinToString("|"))
+                .putString("notif_watchlist_titles", watchlistStale.joinToString("|"))
                 .putString(
                     "widget_upnext",
                     inProgress.firstOrNull()?.let {

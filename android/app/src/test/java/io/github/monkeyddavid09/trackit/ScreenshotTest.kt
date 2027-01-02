@@ -700,4 +700,130 @@ class ScreenshotTest {
         }
         shot("35-tablet-settings")
     }
+
+    // ---- alpha10 screenshots ----
+
+    @Test
+    fun capture_aakasamloDetailAlpha10() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    // Aakasamlo: Trakt + Letterboxd 3.47/5 + RT audience
+                    // 96% + You; IMDb/Metacritic/RT-critics genuinely
+                    // absent upstream, pills hidden. Moctale section below.
+                    DetailScreen(
+                        store,
+                        movie("Aakasamlo Oka Tara", 40).apply {
+                            userRating = 8
+                        }.copy(year = 2026, rating = 8.4, released = "2026-12-27"),
+                        onBack = {}, onOpen = {},
+                        seededRatings = ExternalRatings(
+                            letterboxd = 3.47,
+                            letterboxdUrl = "https://letterboxd.com/film/aakasamlo-oka-tara/",
+                            rtAudience = 96,
+                            rtUrl = "https://www.rottentomatoes.com/m/aakasamlo_oka_tara",
+                        ),
+                        seededMoctale = MoctaleMeter(
+                            62, 30, 6, 2, 1240, 2000,
+                            "https://www.moctale.in/content/aakasamlo-oka-tara-2026",
+                        ),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onRoot().performTouchInput {
+            swipeUp(startY = height * 0.85f, endY = height * 0.58f, durationMillis = 300)
+        }
+        shot("36-aakasamlo-detail-alpha10")
+    }
+
+    @Test
+    fun capture_settingsAppearanceNoIcon() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    SettingsScreen(store, onBack = {}, onLogin = {}, initialPage = "appearance")
+                }
+            }
+        }
+        shot("37-settings-appearance-no-icon")
+    }
+
+    @Test
+    fun capture_amoledSeededLaunch() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        // Rohit's broken alpha9 prefs, seeded BEFORE Store creation:
+        // AMOLED + Liquid Glass + snapshot string on the toggle key +
+        // Pink icon. Alpha10 must open with AMOLED applied.
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        app.getSharedPreferences("trackit_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().clear()
+            .putString("theme", "AMOLED")
+            .putBoolean("liquid_glass", true)
+            .putString("notif_watchlist", "A|B")
+            .putString("app_icon", "Pink")
+            .commit()
+        rule.setContent {
+            val store = seededStore()
+            org.junit.Assert.assertEquals("AMOLED", store.themeName)
+            org.junit.Assert.assertTrue(store.liquidGlass)
+            C.apply(
+                theme = store.themeName, systemDark = true,
+                accent = store.accentColor(), seasonal = store.seasonalTheme,
+                glassOn = store.liquidGlass, gradientsOn = store.bgGradients,
+            )
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    LibraryScreen(store, onOpen = {}, onSearch = {}, onOpenLists = {})
+                }
+            }
+        }
+        shot("38-amoled-seeded-launch")
+        // Restore neutral prefs/palette for other screenshot tests.
+        app.getSharedPreferences("trackit_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        C.apply("Dark", systemDark = true,
+            accent = androidx.compose.ui.graphics.Color(0xFFA8C7FA),
+            seasonal = "Off", glassOn = false, gradientsOn = true)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi") // Pad 5 portrait
+    fun capture_tabletAakasamloDetail() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg),
+                    contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                        DetailScreen(
+                            store,
+                            movie("Aakasamlo Oka Tara", 40).apply {
+                                userRating = 8
+                            }.copy(year = 2026, rating = 8.4, released = "2026-12-27"),
+                            onBack = {}, onOpen = {},
+                            seededRatings = ExternalRatings(
+                                letterboxd = 3.47, rtAudience = 96,
+                            ),
+                            seededMoctale = MoctaleMeter(
+                                62, 30, 6, 2, 1240, 2000,
+                                "https://www.moctale.in/content/aakasamlo-oka-tara-2026",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onRoot().performTouchInput {
+            swipeUp(startY = height * 0.85f, endY = height * 0.62f, durationMillis = 300)
+        }
+        shot("39-tablet-aakasamlo-detail")
+    }
 }

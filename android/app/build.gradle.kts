@@ -22,8 +22,8 @@ android {
         applicationId = "io.github.monkeyddavid09.trackit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "2.0.0-alpha9"
+        versionCode = 11
+        versionName = "2.0.0-alpha10"
         vectorDrawables { useSupportLibrary = true }
     }
     signingConfigs {

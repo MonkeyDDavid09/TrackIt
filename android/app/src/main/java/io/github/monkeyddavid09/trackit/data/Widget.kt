@@ -19,10 +19,12 @@ class TrackItWidget : AppWidgetProvider() {
 
     companion object {
         fun views(context: Context): RemoteViews {
+            PrefsSanitizer.sanitize(context)
             val prefs = context.getSharedPreferences("trackit_prefs", Context.MODE_PRIVATE)
             val upNext = prefs.getString("widget_upnext", "Open TrackIt to sync")
             val count = prefs.getInt("widget_inprogress_count", 0)
-            val opacity = prefs.getFloat("widget_opacity", 0.92f).coerceIn(0.1f, 1f)
+            val opacity = prefs.getFloat("widget_opacity", 0.92f)
+                .let { if (it.isFinite()) it.coerceIn(0.1f, 1f) else 0.92f }
             val views = RemoteViews(context.packageName, R.layout.widget_trackit)
             views.setTextViewText(R.id.widget_upnext, upNext)
             views.setTextViewText(

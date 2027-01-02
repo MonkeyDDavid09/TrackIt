@@ -35,6 +35,18 @@ import java.util.concurrent.TimeUnit
  *    Metascore 64; Shawshank 89%/82; Interstellar 73%/74. Sparse for
  *    Indian titles — bonus pill, never blocks UI.)
  *
+ *  - Letterboxd (alpha10): letterboxd.com/film/{slug}/ JSON-LD
+ *    aggregateRating /5, og:title "Title (Year)" validated; slug
+ *    candidates title, title-year, Wikidata P6127 first when known.
+ *    (Aakasamlo Oka Tara 3.47/5 — IMDb/Metacritic genuinely absent
+ *    upstream for it; those pills hide, nothing is invented.)
+ *  - Rotten Tomatoes direct (alpha10): rottentomatoes.com/m/{snake}
+ *    embedded audienceScore/criticsScore scorePercent, og:title
+ *    validated. Critics % only when the page has one (Aakasamlo:
+ *    audience 96%, no critics % -> critics pill hides).
+ *  - Wikidata SPARQL resolver (alpha10): P1258/P6127/P1712 slugs by
+ *    P345 IMDb id, IDs only (never scores), cached hard.
+ *
  * IMDb id comes from Trakt ids. RT/Metacritic only show when title/year
  * (or source-URL slug) match — wrong-match guard. RT % only when the
  * source gives one, else average/10; never invented. Positive cache 7d,
@@ -52,13 +64,17 @@ data class ExternalRatings(
     val anilistUrl: String? = null,
     val tvmaze: Double? = null,
     val tvmazeUrl: String? = null,
+    val letterboxd: Double? = null,  // Letterboxd average /5
+    val letterboxdUrl: String? = null,
+    val rtAudience: Int? = null,     // RT audience score % (direct page)
     // AniList title variants for the anime-title-language setting.
     val animeRomaji: String? = null,
     val animeEnglish: String? = null,
     val animeNative: String? = null,
 ) {
     val isEmpty get() = imdb == null && metacritic == null && rtScore == null &&
-        rtAverage == null && anilist == null && tvmaze == null
+        rtAverage == null && anilist == null && tvmaze == null &&
+        letterboxd == null && rtAudience == null
 }
 
 object RatingsFetcher {
@@ -118,7 +134,7 @@ object RatingsFetcher {
         withContext(Dispatchers.IO) {
             runCatching {
                 val builder = Request.Builder().url(url)
-                    .header("User-Agent", "TrackIt/2.0.0-alpha9 (Android)")
+                    .header("User-Agent", "TrackIt/2.0.0-alpha10 (Android)")
                     .header("Accept", "application/json")
                 if (postBody != null) {
                     builder.post(postBody.toRequestBody("application/json".toMediaType()))
@@ -128,6 +144,25 @@ object RatingsFetcher {
                     val text = resp.body?.string().orEmpty()
                     if (text.isBlank()) null
                     else JsonParser.parseString(text).takeIf { it.isJsonObject }?.asJsonObject
+                }
+            }.getOrNull()
+        }
+
+    /** HTML page fetch for Letterboxd/RT direct pages. */
+    private suspend fun getText(url: String): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder().url(url)
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                            "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36",
+                    )
+                    .header("Accept", "text/html,application/xhtml+xml")
+                    .header("Accept-Language", "en-IN,en;q=0.9")
+                    .build()
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) null else resp.body?.string()
                 }
             }.getOrNull()
         }
@@ -142,8 +177,9 @@ object RatingsFetcher {
     suspend fun fetch(context: Context, item: MediaItem): ExternalRatings {
         val imdbId = item.imdb?.takeIf { it.startsWith("tt") }
         val prefs = context.getSharedPreferences("trackit_ratings", Context.MODE_PRIVATE)
-        // v3 key: alpha8 caches hold the bogus M33 pill (7d) and must go.
-        val cacheKey = "v3:${item.type}:${imdbId ?: item.traktId}"
+        // v4 key: alpha9 caches lack Letterboxd/RT-audience (7d) and
+        // must not hide the new pills; v3 dropped the bogus M33 pill.
+        val cacheKey = "v4:${item.type}:${imdbId ?: item.traktId}"
         prefs.getString(cacheKey, null)?.let { raw ->
             runCatching {
                 val o = JsonParser.parseString(raw).asJsonObject
@@ -155,6 +191,9 @@ object RatingsFetcher {
                     rtUrl = o.s("rtUrl"),
                     anilist = o.iOrNull("anilist"), anilistUrl = o.s("anilistUrl"),
                     tvmaze = o.dOrNull("tvmaze"), tvmazeUrl = o.s("tvmazeUrl"),
+                    letterboxd = o.dOrNull("letterboxd"),
+                    letterboxdUrl = o.s("letterboxdUrl"),
+                    rtAudience = o.iOrNull("rtAudience"),
                     animeRomaji = o.s("animeRomaji"), animeEnglish = o.s("animeEnglish"),
                     animeNative = o.s("animeNative"),
                 )
@@ -200,6 +239,17 @@ object RatingsFetcher {
             val wikidataJob = async {
                 if (imdbId == null) null else fetchWikidata(imdbId)
             }
+            // Wikidata SPARQL slug resolver (IDs only, cached hard).
+            val wikidataIdsJob = async {
+                if (imdbId == null) null else fetchWikidataIds(context, imdbId)
+            }
+            // Letterboxd (movies): title slugs immediately, Wikidata
+            // P6127 slug as the extra candidate when it lands.
+            val letterboxdJob = async {
+                if (item.isShow) null else fetchLetterboxd(item, wikidataIdsJob)
+            }
+            // Rotten Tomatoes direct page: audience % + critics %.
+            val rtDirectJob = async { fetchRtDirect(item, wikidataIdsJob) }
             // Extra IMDb-rating route for titles Cinemeta hasn't backfilled
             // (recent Indian releases). Unreachable from build VM; parsed
             // defensively + title/year validated, hides if it fails.
@@ -338,6 +388,27 @@ object RatingsFetcher {
                     )
                 }
             }
+
+            // Letterboxd average /5 (og:title validated in parser).
+            val lb = letterboxdJob.await()
+            if (lb != null) {
+                anySourceOk = true
+                result = result.copy(letterboxd = lb.first, letterboxdUrl = lb.second)
+            }
+
+            // RT direct: audience % always its own pill; critics % from
+            // the page wins over Streamx/Wikidata when present. No
+            // critics % on the page = critics pill stays as-is/hidden,
+            // never computed from an average.
+            val rtDirect = rtDirectJob.await()
+            if (rtDirect != null) {
+                anySourceOk = true
+                result = result.copy(
+                    rtScore = rtDirect.first.criticsPercent ?: result.rtScore,
+                    rtAudience = rtDirect.first.audiencePercent ?: result.rtAudience,
+                    rtUrl = rtDirect.second,
+                )
+            }
         }
 
         if (anySourceOk) {
@@ -354,6 +425,9 @@ object RatingsFetcher {
                 result.anilistUrl?.let { addProperty("anilistUrl", it) }
                 result.tvmaze?.let { addProperty("tvmaze", it) }
                 result.tvmazeUrl?.let { addProperty("tvmazeUrl", it) }
+                result.letterboxd?.let { addProperty("letterboxd", it) }
+                result.letterboxdUrl?.let { addProperty("letterboxdUrl", it) }
+                result.rtAudience?.let { addProperty("rtAudience", it) }
                 result.animeRomaji?.let { addProperty("animeRomaji", it) }
                 result.animeEnglish?.let { addProperty("animeEnglish", it) }
                 result.animeNative?.let { addProperty("animeNative", it) }
@@ -422,5 +496,113 @@ object RatingsFetcher {
             metacritic = metacritic,
             metacriticUrl = metaSlug?.let { "https://www.metacritic.com/$it" },
         )
+    }
+
+    /** External-site slugs resolved from Wikidata (IDs only, no scores). */
+    data class WikidataIds(
+        val rtPath: String? = null,       // P1258, e.g. "m/the_chaser"
+        val letterboxdSlug: String? = null, // P6127
+        val metacriticPath: String? = null, // P1712
+    )
+
+    /**
+     * SPARQL resolver: P1258/P6127/P1712 by P345 (IMDb id). Cached hard
+     * (90d positive / 7d negative) — slugs don't change. UA identifies
+     * the app per Wikidata policy.
+     */
+    private suspend fun fetchWikidataIds(context: Context, imdbId: String): WikidataIds? {
+        val prefs = context.getSharedPreferences("trackit_wikidata_ids", Context.MODE_PRIVATE)
+        prefs.getString(imdbId, null)?.let { raw ->
+            runCatching {
+                val o = JsonParser.parseString(raw).asJsonObject
+                val age = System.currentTimeMillis() - o.l("ts")
+                val ids = WikidataIds(o.s("rt"), o.s("lb"), o.s("meta"))
+                val ttl = if (ids.rtPath != null || ids.letterboxdSlug != null ||
+                    ids.metacriticPath != null
+                ) 90L * 24 * 3600_000 else 7L * 24 * 3600_000
+                if (age < ttl) return ids
+            }
+        }
+        val query = "SELECT ?rt ?lb ?meta WHERE { ?item wdt:P345 \"$imdbId\" . " +
+            "OPTIONAL { ?item wdt:P1258 ?rt } " +
+            "OPTIONAL { ?item wdt:P6127 ?lb } " +
+            "OPTIONAL { ?item wdt:P1712 ?meta } }"
+        val url = "https://query.wikidata.org/sparql?format=json&query=" +
+            URLEncoder.encode(query, "UTF-8")
+        val json = withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder().url(url)
+                    .header("User-Agent", "TrackIt/1.0 (Android; github MonkeyDDavid09)")
+                    .header("Accept", "application/sparql-results+json")
+                    .build()
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) null
+                    else resp.body?.string()?.let {
+                        JsonParser.parseString(it).takeIf { e -> e.isJsonObject }?.asJsonObject
+                    }
+                }
+            }.getOrNull()
+        } ?: return null // transient: don't cache
+        val binding = json.o("results").arr("bindings")
+            .firstOrNull() as? JsonObject
+        fun value(key: String): String? =
+            binding?.o(key)?.s("value")?.takeIf { it.isNotBlank() }
+        val ids = WikidataIds(value("rt"), value("lb"), value("meta"))
+        val o = JsonObject().apply {
+            addProperty("ts", System.currentTimeMillis())
+            ids.rtPath?.let { addProperty("rt", it) }
+            ids.letterboxdSlug?.let { addProperty("lb", it) }
+            ids.metacriticPath?.let { addProperty("meta", it) }
+        }
+        prefs.edit().putString(imdbId, o.toString()).apply()
+        return ids
+    }
+
+    /** Letterboxd /5: title slug, title-year, then P6127 slug. */
+    private suspend fun fetchLetterboxd(
+        item: MediaItem,
+        idsJob: kotlinx.coroutines.Deferred<WikidataIds?>,
+    ): Pair<Double, String>? {
+        val tried = mutableSetOf<String>()
+        suspend fun trySlugs(slugs: List<String>): Pair<Double, String>? {
+            for (slug in slugs) {
+                if (!tried.add(slug)) continue
+                val url = "https://letterboxd.com/film/$slug/"
+                val html = getText(url) ?: continue
+                val rating = parseLetterboxdRating(html, item)
+                if (rating != null) return rating to url
+            }
+            return null
+        }
+        trySlugs(letterboxdSlugCandidates(item))?.let { return it }
+        val wdSlug = runCatching { idsJob.await() }.getOrNull()?.letterboxdSlug
+        if (wdSlug != null) {
+            trySlugs(letterboxdSlugCandidates(item, wdSlug))?.let { return it }
+        }
+        return null
+    }
+
+    /** RT direct page: m/{snake} (+year), then P1258 path. */
+    private suspend fun fetchRtDirect(
+        item: MediaItem,
+        idsJob: kotlinx.coroutines.Deferred<WikidataIds?>,
+    ): Pair<RtDirectScores, String>? {
+        val tried = mutableSetOf<String>()
+        suspend fun tryPaths(paths: List<String>): Pair<RtDirectScores, String>? {
+            for (path in paths) {
+                if (!tried.add(path)) continue
+                val url = "https://www.rottentomatoes.com/$path"
+                val html = getText(url) ?: continue
+                val scores = parseRtDirectScores(html, item)
+                if (scores != null) return scores to url
+            }
+            return null
+        }
+        tryPaths(rtPathCandidates(item))?.let { return it }
+        val wdPath = runCatching { idsJob.await() }.getOrNull()?.rtPath
+        if (wdPath != null) {
+            tryPaths(rtPathCandidates(item, wdPath))?.let { return it }
+        }
+        return null
     }
 }

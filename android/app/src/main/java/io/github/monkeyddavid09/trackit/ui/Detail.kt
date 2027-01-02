@@ -515,6 +515,34 @@ fun DetailScreen(
                                 ) { openUrl(ext.rtUrl) }
                             }
                         }
+                        "Letterboxd" -> if (ext?.letterboxd != null) {
+                            item {
+                                RatingPill(
+                                    badge = {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            listOf(
+                                                Color(0xFF00E054), Color(0xFF40BCF4),
+                                                Color(0xFFFF8000),
+                                            ).forEach { dot ->
+                                                Box(
+                                                    Modifier.size(9.dp).clip(CircleShape)
+                                                        .background(dot)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    value = String.format("%.2f/5", ext.letterboxd),
+                                ) { openUrl(ext.letterboxdUrl) }
+                            }
+                        }
+                        "RT Audience" -> if (ext?.rtAudience != null) {
+                            item {
+                                RatingPill(
+                                    badge = { Text("🍿", fontSize = 17.sp) },
+                                    value = "${ext.rtAudience}%",
+                                ) { openUrl(ext.rtUrl) }
+                            }
+                        }
                         "AniList" -> if (ext?.anilist != null) {
                             item {
                                 RatingPill(
@@ -1441,7 +1469,7 @@ fun MoctaleMeterSection(
                 fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
             )
             when {
-                meter != null -> Text(
+                meter != null && meter.votesTotal > 0 -> Text(
                     "${meter.votesFor}/${meter.votesTotal} votes",
                     color = C.Muted, fontSize = 12.sp,
                 )
@@ -1451,7 +1479,18 @@ fun MoctaleMeterSection(
             }
         }
         Spacer(Modifier.height(12.dp))
-        if (meter != null) {
+        if (meter != null && meter.singleScore != null) {
+            // JSON-LD aggregate fallback: single score, no fake bars.
+            Text(
+                "${meter.singleScore}% on Moctale",
+                color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Category breakdown unavailable here — tap for the full meter.",
+                color = C.Muted, fontSize = 13.sp, lineHeight = 17.sp,
+            )
+        } else if (meter != null) {
             Text(
                 "${meter.leadingPct}% ${meter.leadingLabel}",
                 color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold,
@@ -1485,7 +1524,7 @@ fun MoctaleMeterSection(
             }
         } else if (done) {
             Text(
-                "Meter couldn't load here — Moctale blocks automated access. " +
+                "Meter couldn't load here. " +
                     "Tap to see the live meter on Moctale.",
                 color = C.Muted, fontSize = 13.sp, lineHeight = 17.sp,
             )
