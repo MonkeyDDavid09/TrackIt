@@ -29,10 +29,11 @@ import java.util.concurrent.TimeUnit
  *  - AniList (anime): graphql.anilist.co averageScore % — blocked from the
  *    build VM's IP (403), may work on device; hides gracefully if not.
  *  - Wikidata: search haswbstatement:P345={imdb} -> entity claims P444
- *    review scores (qualifier P447: Q105584 Rotten Tomatoes,
- *    Q150248 Metacritic), P1258/P1712 slugs for source URLs.
- *    (Verified: The Chaser RT 6.7/10; Shawshank RT-style 95% under a
- *    different reviewer, correctly ignored.)
+ *    review scores qualified by P459 method (Q108403393 Tomatometer,
+ *    Q106515043 Metascore, Q108403540 RT average), P1258/P1712 slugs
+ *    for source URLs. (Verified live: The Chaser Tomatometer 82%,
+ *    Metascore 64; Shawshank 89%/82; Interstellar 73%/74. Sparse for
+ *    Indian titles — bonus pill, never blocks UI.)
  *
  * IMDb id comes from Trakt ids. RT/Metacritic only show when title/year
  * (or source-URL slug) match — wrong-match guard. RT % only when the
@@ -165,9 +166,9 @@ object RatingsFetcher {
             }
             val anilistJob = async {
                 if (!isAnime(item)) null else {
-                    val query = "query(\$s:String){Page(perPage:5){media(search:\$s," +
-                        "type:ANIME,sort:SEARCH_MATCH){id averageScore seasonYear format " +
-                        "title{romaji english}}}}"
+                    val query = "query(\$s:String){Page(perPage:10){media(search:\$s," +
+                        "type:ANIME,sort:SEARCH_MATCH){id averageScore weightedScore " +
+                        "seasonYear format synonyms title{romaji english}}}}"
                     val body = JsonObject().apply {
                         addProperty("query", query)
                         add("variables", JsonObject().apply { addProperty("s", item.title) })
@@ -235,13 +236,29 @@ object RatingsFetcher {
             val media = al?.o("data").o("Page").arr("media")
             if (media.isNotEmpty()) {
                 anySourceOk = true
-                val best = media.mapNotNull { it as? JsonObject }.firstOrNull { m ->
-                    val titles = listOfNotNull(m.o("title").s("romaji"), m.o("title").s("english"))
-                    val yearOk = item.year == null || m.i("seasonYear") == 0 ||
-                        kotlin.math.abs(m.i("seasonYear") - (item.year ?: 0)) <= 1
-                    yearOk && titles.any { normTitle(it) == normTitle(item.title) }
-                }
-                val score = best?.iOrNull("averageScore")
+                // AniList has one entry per season/cour: exact title match,
+                // format must fit (TV for shows, MOVIE for movies), year
+                // must match first-air year; earliest exact match wins.
+                val best = media.mapNotNull { it as? JsonObject }
+                    .filter { m ->
+                        val titles = listOfNotNull(
+                            m.o("title").s("romaji"), m.o("title").s("english"),
+                        ) + m.arr("synonyms").mapNotNull {
+                            runCatching { it.asString }.getOrNull()
+                        }
+                        val formatOk = if (item.isShow) {
+                            m.s("format") in setOf("TV", "TV_SHORT", null)
+                        } else {
+                            m.s("format") in setOf("MOVIE", null)
+                        }
+                        val yearOk = item.year == null || m.i("seasonYear") == 0 ||
+                            kotlin.math.abs(m.i("seasonYear") - (item.year ?: 0)) <= 1
+                        formatOk && yearOk &&
+                            titles.any { normTitle(it) == normTitle(item.title) }
+                    }
+                    .sortedBy { it.i("seasonYear").takeIf { y -> y > 0 } ?: Int.MAX_VALUE }
+                    .firstOrNull()
+                val score = best?.iOrNull("weightedScore") ?: best?.iOrNull("averageScore")
                 if (best != null && score != null) {
                     result = result.copy(
                         anilist = score,
@@ -311,27 +328,32 @@ object RatingsFetcher {
         val metaSlug = claimValue("P1712")
         var rt: Pair<Int?, Double?>? = null
         var metacritic: Int? = null
-        claims.arr("P444").forEach { el ->
-            val claim = el as? JsonObject ?: return@forEach
+        // P444 review scores are qualified by P459 determination method:
+        // Q108403393 = Tomatometer %, Q106515043 = Metascore,
+        // Q108403540 = RT average of rated reviews (average fallback).
+        // (Verified live: The Chaser Tomatometer 82%, Metascore 64/100.)
+        // Multiple statements over time: latest point-in-time (P585) wins.
+        val statements = claims.arr("P444").mapNotNull { it as? JsonObject }
+            .sortedBy { claim ->
+                (claim.o("qualifiers").arr("P585").firstOrNull() as? JsonObject)
+                    ?.o("datavalue").o("value").s("time") ?: ""
+            }
+        statements.forEach { claim ->
             val value = claim.o("mainsnak").o("datavalue").s("value") ?: return@forEach
-            val reviewer = (claim.o("qualifiers").arr("P447").firstOrNull() as? JsonObject)
+            val method = (claim.o("qualifiers").arr("P459").firstOrNull() as? JsonObject)
                 ?.o("datavalue").o("value").s("id")
-            when (reviewer) {
-                "Q105584" -> { // Rotten Tomatoes
-                    rt = when {
-                        value.endsWith("%") ->
-                            value.removeSuffix("%").trim().toIntOrNull() to null
-                        value.contains("/10") ->
-                            null to value.substringBefore("/").trim().toDoubleOrNull()
-                        else -> rt
-                    }
+            when (method) {
+                "Q108403393" -> { // Tomatometer
+                    value.removeSuffix("%").trim().toIntOrNull()
+                        ?.takeIf { it in 1..100 }?.let { rt = it to rt?.second }
                 }
-                "Q150248" -> { // Metacritic
-                    metacritic = when {
-                        value.contains("/") ->
-                            value.substringBefore("/").trim().toIntOrNull()
-                        else -> value.trim().toIntOrNull()
-                    }?.takeIf { it in 1..100 }
+                "Q108403540" -> { // RT average /10
+                    val avg = value.substringBefore("/").trim().toDoubleOrNull()
+                    if (avg != null) rt = (rt?.first) to avg
+                }
+                "Q106515043" -> { // Metascore
+                    metacritic = value.substringBefore("/").trim().toIntOrNull()
+                        ?.takeIf { it in 1..100 } ?: metacritic
                 }
             }
         }
