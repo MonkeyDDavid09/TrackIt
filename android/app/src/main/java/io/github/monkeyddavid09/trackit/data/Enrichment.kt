@@ -520,7 +520,12 @@ private fun scaleOf(word: String?): Double = when (word?.lowercase()) {
 fun parseInfoboxMoney(raw: String?): MoneyFigure? {
     if (raw.isNullOrBlank()) return null
     var text = raw
-        .replace("&nbsp;", " ").replace("\u00A0", " ")
+        .substringBefore("{{efn")
+        .replace("&nbsp;", " ").replace("&#160;", " ")
+        .replace(Regex("\\{\\{\\s*(ndash|mdash)\\s*}}"), "–")
+        .replace(Regex("\\{\\{\\s*nbsp\\s*}}"), " ")
+        .replace(Regex("\\[\\[([^\\]|]*)\\|([^\\]]*)]]"), "$2")
+        .replace(Regex("\\[\\[([^\\]]*)]]"), "$1")
         .replace(Regex("<ref[^>]*/>"), " ")
         .replace(Regex("<ref.*?</ref>", RegexOption.DOT_MATCHES_ALL), " ")
         .replace(Regex("\\{\\{(?:efn|note|small|nowrap)[^}]*}}"), " ")
@@ -571,11 +576,16 @@ fun parseInfoboxMoney(raw: String?): MoneyFigure? {
                     "$${trimNum(lo / 1e6)}–${trimNum(hi / 1e6)}M"
                 }
             }
+            if (hi < if (currency == "INR") 1e5 else 1000.0) return null
             return MoneyFigure(display, currency, hi)
         }
     }
     val amount = firstVal * scale
+    // Sanity: garbage parses (₹3.5, $1.71) must return null so the
+    // Wikidata fallback can fire instead of being blocked.
     if (amount <= 0) return null
+    if (currency == "INR" && amount < 1e5) return null
+    if (currency == "USD" && amount < 1000) return null
     return MoneyFigure(formatMoney(currency, amount), currency, amount)
 }
 
@@ -672,6 +682,8 @@ fun parseSacnilk(html: String?, item: MediaItem): SacnilkFigures? {
         .replace(Regex("\\s+"), " ")
     val normText = RatingsFetcher.normTitle(text)
     if (!normText.contains(RatingsFetcher.normTitle(item.title))) return null
+    // Year guard: Drishyam 2013 must not accept the 2015 Sacnilk page.
+    if (item.year != null && !text.contains(item.year.toString())) return null
     fun cr(pattern: String): MoneyFigure? {
         val m = Regex(pattern, RegexOption.IGNORE_CASE).find(text) ?: return null
         val v = m.groupValues[1].replace(",", "").toDoubleOrNull() ?: return null
@@ -685,7 +697,7 @@ fun parseSacnilk(html: String?, item: MediaItem): SacnilkFigures? {
         indiaNet = cr("\\(\\s*₹\\s*([\\d,]+\\.?\\d*)\\s*Cr net\\)")
             ?: cr("india net[^₹]{0,60}₹\\s*([\\d,]+\\.?\\d*)\\s*Cr"),
         opening = cr("opening day[^₹]{0,60}₹\\s*([\\d,]+\\.?\\d*)\\s*Cr")
-            ?: cr("day 1[^₹]{0,40}₹\\s*([\\d,]+\\.?\\d*)\\s*Cr"),
+            ?: cr("day 1\\s+(?:mon|tue|wed|thu|fri|sat|sun)\\b[^₹]{0,80}₹\\s*([\\d,]+\\.?\\d*)\\s*Cr"),
     )
     return figures.takeIf {
         it.worldwide != null || it.indiaNet != null || it.opening != null
@@ -834,13 +846,14 @@ object BoxOfficeFetcher {
         val results = httpJson(url).o("query").arr("search")
             .mapNotNull { (it as? JsonObject)?.s("title") }
         val wanted = RatingsFetcher.normTitle(item.title)
-        return results.firstOrNull { candidate ->
-            val norm = RatingsFetcher.normTitle(
-                candidate.substringBefore("("),
-            )
-            norm == wanted || norm.startsWith(wanted) ||
-                wanted.startsWith(norm)
+        val clean = results.filter { candidate ->
+            !Regex(
+                "(?i)soundtrack|marketing|production|encore|list of",
+            ).containsMatchIn(candidate)
         }
+        fun normOf(c: String) = RatingsFetcher.normTitle(c.substringBefore("("))
+        return clean.firstOrNull { normOf(it) == wanted }
+            ?: clean.firstOrNull { normOf(it).startsWith(wanted) }
     }
 
 }
