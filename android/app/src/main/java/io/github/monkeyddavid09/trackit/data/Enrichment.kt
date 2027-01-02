@@ -1051,7 +1051,7 @@ object BoxOfficeFetcher {
 
     private fun cacheKey(item: MediaItem): String {
         val imdb = item.imdb?.takeIf { it.startsWith("tt") }
-        return "movie:v17:" + (imdb ?: "${item.title}:${item.year}")
+        return "movie:v18:" + (imdb ?: "${item.title}:${item.year}")
     }
 
     /** Running film = released within ~120 days (Sacnilk updates
@@ -1093,8 +1093,31 @@ object BoxOfficeFetcher {
         var budgetSource: String? = null
         var grossSource: String? = null
 
-        // 1) TMDB primary via keyless TMDB-derived mirrors.
-        if (imdb != null || item.tmdb != null) {
+        // 1) TMDB API primary (alpha18, embedded token / own override):
+        // budget/revenue straight from TMDB, labelled TMDB.
+        val tmdbDetail = TmdbFetcher.fetchDetail(context, item)
+        if (tmdbDetail != null) {
+            anySourceResponded = true
+            if (tmdbDetail.budgetUsd > 0) {
+                budget = MoneyFigure(
+                    formatMoney("USD", tmdbDetail.budgetUsd.toDouble()),
+                    "USD", tmdbDetail.budgetUsd.toDouble(),
+                ); budgetSource = "TMDB"
+            }
+            if (tmdbDetail.revenueUsd > 0) {
+                gross = MoneyFigure(
+                    formatMoney("USD", tmdbDetail.revenueUsd.toDouble()),
+                    "USD", tmdbDetail.revenueUsd.toDouble(),
+                ); grossSource = "TMDB"
+            }
+            if (budget != null || gross != null) {
+                onPartial(BoxOffice(
+                    budget, gross, null, null, grossSource, budgetSource, null,
+                ))
+            }
+        }
+        // 1b) Keyless TMDB-derived mirrors only if API gave nothing.
+        if ((budget == null || gross == null) && (imdb != null || item.tmdb != null)) {
             val metas = coroutineScope {
                 val jobs = mutableListOf<kotlinx.coroutines.Deferred<JsonObject?>>()
                 if (imdb != null) {
