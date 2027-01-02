@@ -1,8 +1,11 @@
 package io.github.monkeyddavid09.trackit.data
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 
+@Stable
 data class MediaItem(
     val type: String, // movie | show
     val traktId: Long,
@@ -53,6 +56,7 @@ data class MediaItem(
     val isShow get() = type == "show"
 }
 
+@Stable
 data class EpisodeItem(
     val season: Int, val number: Int, val title: String = "",
     val overview: String = "", val rating: Double = 0.0,
@@ -61,6 +65,7 @@ data class EpisodeItem(
     val traktId: Long = 0,
 )
 
+@Stable
 data class SeasonItem(
     val number: Int, val title: String = "", val rating: Double = 0.0,
     val episodeCount: Int = 0, val airedEpisodes: Int = 0,
@@ -68,8 +73,10 @@ data class SeasonItem(
     var episodes: List<EpisodeItem> = emptyList(),
 )
 
+@Immutable
 data class PersonItem(val name: String, val role: String, val headshot: String? = null, val traktId: Long = 0)
 
+@Stable
 data class HistoryEntry(
     val watchedAt: String, val type: String, val traktId: Long,
     val title: String, val year: Int? = null, var poster: String? = null,
@@ -78,12 +85,14 @@ data class HistoryEntry(
     val genres: List<String> = emptyList(),
 )
 
+@Stable
 data class CalendarEntry(
     val date: String, val type: String, val item: MediaItem,
     val season: Int? = null, val episode: Int? = null,
     val episodeTitle: String? = null, val firstAired: String? = null,
 )
 
+@Immutable
 data class UserProfile(
     val username: String = "", val name: String = "", val avatar: String? = null,
     val joinedAt: String? = null, val location: String? = null,
@@ -91,6 +100,7 @@ data class UserProfile(
     val followers: Int = 0, val following: Int = 0, val friends: Int = 0,
 )
 
+@Stable
 data class TraktList(
     val traktId: Long, val name: String, val description: String = "",
     val itemCount: Int = 0, val privacy: String = "",
