@@ -66,6 +66,7 @@ import com.google.gson.JsonObject
 import io.github.monkeyddavid09.trackit.data.Availability
 import io.github.monkeyddavid09.trackit.data.AvailabilityFetcher
 import io.github.monkeyddavid09.trackit.data.BoxOffice
+import io.github.monkeyddavid09.trackit.data.CrashLog
 import io.github.monkeyddavid09.trackit.data.BoxOfficeFetcher
 import io.github.monkeyddavid09.trackit.data.EpisodeItem
 import io.github.monkeyddavid09.trackit.data.Franchise
@@ -90,7 +91,33 @@ import io.github.monkeyddavid09.trackit.data.o
 import io.github.monkeyddavid09.trackit.data.parseImages
 import io.github.monkeyddavid09.trackit.data.parseMedia
 import io.github.monkeyddavid09.trackit.data.s
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+
+
+/**
+ * Alpha12: every parallel detail fetch runs guarded. In alpha11.1 an
+ * uncaught exception in any child launch{} of LaunchedEffect (ratings,
+ * Moctale WebView, availability, box office, franchise, metadata, Trakt
+ * full/people/related) propagated and closed the app on movie open.
+ * Now a failing section records itself in CrashLog and hides; the page
+ * and the app stay open. Cancellation still passes through.
+ */
+private fun CoroutineScope.safeLaunch(
+    context: android.content.Context, where: String,
+    block: suspend CoroutineScope.() -> Unit,
+) {
+    launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            CrashLog.recordSection(context, where, t)
+        }
+    }
+}
 
 @Composable
 fun DetailScreen(
@@ -139,31 +166,31 @@ fun DetailScreen(
         // Ratings + Moctale in parallel with the rest of the page.
         // Keyed on imdb too: if the library item lacked an IMDb id, the
         // fresh detail copy supplies it and ratings then load.
-        launch {
+        safeLaunch(context, "detail") {
             if (external == null) {
                 ratingsLoading = true
                 external = RatingsFetcher.fetch(context, item)
                 ratingsLoading = false
             }
         }
-        launch {
+        safeLaunch(context, "detail") {
             if (moctale == null) {
                 moctale = MoctaleFetcher.fetch(context, item)
             }
             moctaleDone = true
         }
-        launch {
+        safeLaunch(context, "detail") {
             if (availability == null) {
                 availability = AvailabilityFetcher.fetch(context, item, store.region)
             }
             availabilityDone = true
         }
-        launch {
+        safeLaunch(context, "detail") {
             if (boxOffice == null && !item.isShow) {
                 boxOffice = BoxOfficeFetcher.fetch(context, item)
             }
         }
-        launch {
+        safeLaunch(context, "detail") {
             if (franchise == null) {
                 franchise = FranchiseFetcher.fetch(context, item)
             }
@@ -171,7 +198,7 @@ fun DetailScreen(
         // Primary metadata = TMDB-derived (Cinemeta/Streamx meta) unless
         // the user turned "Use Trakt for metadata" ON (Cinopsys parity).
         // Trakt remains library/tracking/sync either way.
-        launch {
+        safeLaunch(context, "detail") {
             if (!store.useTraktMetadata) {
                 val meta = MetadataFetcher.fetch(context, item)
                 if (meta != null) {
@@ -222,7 +249,7 @@ fun DetailScreen(
     // lists -> related -> progress -> all-episodes seasons).
     LaunchedEffect(item.key) {
         val kind = if (item.isShow) "shows" else "movies"
-        launch {
+        safeLaunch(context, "detail") {
             val full = store.cachedTrakt("/$kind/${item.traktId}?extended=full,images")
                 as? JsonObject
             if (full != null) {
@@ -250,7 +277,7 @@ fun DetailScreen(
                 item = fresh
             }
         }
-        launch {
+        safeLaunch(context, "detail") {
             val people = store.cachedTrakt("/$kind/${item.traktId}/people?extended=full,images")
                 as? JsonObject
             val parsed = mutableListOf<PersonItem>()
@@ -279,7 +306,7 @@ fun DetailScreen(
             cast.clear(); cast.addAll(parsed)
             castLoading = false
         }
-        launch {
+        safeLaunch(context, "detail") {
             val rel = (store.cachedTrakt(
                 "/$kind/${item.traktId}/related?extended=full,images&limit=20"
             ) as? com.google.gson.JsonArray)?.toList() ?: emptyList()
@@ -289,8 +316,8 @@ fun DetailScreen(
             })
         }
         if (item.isShow) {
-            launch { store.fetchProgress(item) }
-            launch {
+            safeLaunch(context, "detail") { store.fetchProgress(item) }
+            safeLaunch(context, "detail") {
                 // Season metadata only — episodes lazy-load per season on
                 // expand (a 1,100-episode show must not block the page).
                 val sArr = (store.cachedTrakt(
@@ -319,7 +346,9 @@ fun DetailScreen(
         val sn = expandedSeason ?: return@LaunchedEffect
         if (sn in episodesLoaded) return@LaunchedEffect
         val season = seasons.firstOrNull { it.number == sn } ?: return@LaunchedEffect
-        val eps = store.seasonEpisodes(item.traktId, sn)
+        val eps = io.github.monkeyddavid09.trackit.data.guardedSection(context, "episodes") {
+            store.seasonEpisodes(item.traktId, sn)
+        } ?: return@LaunchedEffect
         season.episodes = eps.mapNotNull { eEl ->
             val e = eEl as? JsonObject ?: return@mapNotNull null
             EpisodeItem(
@@ -862,7 +891,7 @@ fun DetailScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    items(cast, key = { it.name + it.role }) { person ->
+                    items(cast.distinctBy { it.name + it.role }, key = { it.name + it.role }) { person ->
                         Column(Modifier.width(88.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             if (person.headshot != null) {
                                 CircleImage(person.headshot, Modifier.size(84.dp))
@@ -1193,6 +1222,12 @@ fun DetailScreen(
                         factory = { ctx ->
                             android.webkit.WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
+                                webViewClient = object : android.webkit.WebViewClient() {
+                                    override fun onRenderProcessGone(
+                                        view: android.webkit.WebView?,
+                                        detail: android.webkit.RenderProcessGoneDetail?,
+                                    ): Boolean = true // never let a renderer death close the app
+                                }
                                 loadUrl("https://www.youtube.com/embed/$videoId?autoplay=1")
                             }
                         },
@@ -1536,7 +1571,7 @@ fun MoctaleMeterSection(
                             .clip(RoundedCornerShape(999.dp)).background(C.Card2)
                     ) {
                         Box(
-                            Modifier.fillMaxWidth((pct.coerceAtLeast(0)) / 100f).height(8.dp)
+                            Modifier.fillMaxWidth((pct.coerceIn(0, 100)) / 100f).height(8.dp)
                                 .clip(RoundedCornerShape(999.dp)).background(color)
                         )
                     }
@@ -1743,7 +1778,7 @@ fun FranchiseSection(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(rail.members, key = { it.qid }) { member ->
+            items(rail.members.distinctBy { it.qid }, key = { it.qid }) { member ->
                 Column(
                     Modifier.width(104.dp).clickable { onOpenMember(member) }
                 ) {
