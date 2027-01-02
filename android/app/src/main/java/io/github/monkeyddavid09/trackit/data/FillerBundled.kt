@@ -54,6 +54,7 @@ fun bundledFiller(slug: String): FillerInfo? {
     if (out.isEmpty()) return null
     return FillerInfo(
         out, source = "AnimeFillerList",
-        url = "https://www.animefillerlist.com/shows/$slug",
+        url = "https://www.animefillerlist.com/shows/" +
+            if (slug == "boruto") "boruto-naruto-next-generations" else slug,
     )
 }
