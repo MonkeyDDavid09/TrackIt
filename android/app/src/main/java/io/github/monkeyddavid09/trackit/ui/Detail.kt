@@ -194,8 +194,10 @@ fun DetailScreen(
         }
         // Alpha16: warm the persistent Moctale session immediately
         // on detail open so Cloudflare clearance starts early.
-        MoctaleFetcher.warmUp(context)
         safeLaunch(context, "detail") {
+            // Alpha19: let first paint + TMDB land before WebView CPU.
+            kotlinx.coroutines.delay(700)
+            MoctaleFetcher.warmUp(context)
             if (moctale == null) {
                 moctale = MoctaleFetcher.fetch(context, item)
             }
@@ -276,6 +278,7 @@ fun DetailScreen(
             }
         }
         safeLaunch(context, "detail") {
+            kotlinx.coroutines.delay(900) // below-the-fold, stagger fan-out
             if (franchise == null) {
                 franchise = FranchiseFetcher.fetch(context, item)
             }
@@ -290,7 +293,10 @@ fun DetailScreen(
         // the user turned "Use Trakt for metadata" ON (Cinopsys parity).
         // Trakt remains library/tracking/sync either way.
         safeLaunch(context, "detail") {
-            if (!store.useTraktMetadata) {
+            kotlinx.coroutines.delay(1200)
+            // Alpha19: TMDB (alpha18) supersedes keyless metadata;
+            // only fetch it if TMDB hasn't landed.
+            if (!store.useTraktMetadata && tmdb == null) {
                 val meta = MetadataFetcher.fetch(context, item)
                 if (meta != null) {
                     val updated = item.copy(
@@ -511,7 +517,7 @@ fun DetailScreen(
         // Backdrop header
         item {
             Box(Modifier.fillMaxWidth().height(300.dp)) {
-                Poster(item.fanart ?: item.poster, Modifier.fillMaxSize(), radius = 0)
+                Poster(item.fanart ?: item.poster, Modifier.fillMaxSize(), radius = 0, wide = true)
                 Box(
                     Modifier.fillMaxSize().background(
                         Brush.verticalGradient(
@@ -1469,7 +1475,7 @@ fun DetailScreen(
                                     }
                                 }
                         ) {
-                            Poster(item.fanart ?: item.poster, Modifier.fillMaxSize(), radius = 14)
+                            Poster(item.fanart ?: item.poster, Modifier.fillMaxSize(), radius = 14, wide = true)
                             Box(
                                 Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape)
                                     .background(Color.Black.copy(alpha = 0.55f)),
