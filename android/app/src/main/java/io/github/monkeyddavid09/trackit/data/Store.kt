@@ -41,6 +41,12 @@ class Store(context: Context) {
 
     val scope = CoroutineScope(Dispatchers.Main)
 
+    /** Alpha19 perf: heavy JSON->model parsing OFF the main thread.
+     *  Alpha18 parsed 606 movies + 141 shows + 6,103 history entries on
+     *  Main during sync, so taps/swipes queued behind parse work. */
+    private suspend fun <T> offMain(block: () -> T): T =
+        withContext(Dispatchers.Default) { block() }
+
     // Alpha11 production Trakt app: a token issued under the old dev
     // app (no marker, or a different client id) prompts ONE re-login.
     // Local data, settings and cache are preserved — never wiped.
@@ -499,14 +505,14 @@ class Store(context: Context) {
         path: String, force: Boolean, maxAgeMs: Long = 6 * 3600_000L,
     ): com.google.gson.JsonElement? {
         if (!force) {
-            cacheRead(path, maxAgeMs)?.let {
-                runCatching { com.google.gson.JsonParser.parseString(it) }.getOrNull()
+            cacheRead(path, maxAgeMs)?.let { raw ->
+                offMain { runCatching { com.google.gson.JsonParser.parseString(raw) }.getOrNull() }
                     ?.let { el -> return el }
             }
         }
         val res = getWithRetry(path)
         val fresh = if (res.code in 200..299) res.body else null
-        if (fresh != null) cacheWrite(path, fresh.toString())
+        if (fresh != null) cacheWrite(path, offMain { fresh.toString() })
         return fresh
     }
 
@@ -526,9 +532,11 @@ class Store(context: Context) {
         val cacheKey = "paged:$path"
         if (!force) {
             cacheRead(cacheKey, maxAgeMs)?.let {
-                val arr = runCatching {
-                    com.google.gson.JsonParser.parseString(it) as? JsonArray
-                }.getOrNull()
+                val arr = offMain {
+                    runCatching {
+                        com.google.gson.JsonParser.parseString(it) as? JsonArray
+                    }.getOrNull()
+                }
                 if (arr != null) return arr.toList()
             }
         }
@@ -548,7 +556,7 @@ class Store(context: Context) {
             if (arr.size() == 0) break
             page++
         }
-        if (page > pageCount) cacheWrite(cacheKey, all.toString())
+        if (page > pageCount) cacheWrite(cacheKey, offMain { all.toString() })
         return all.toList()
     }
 
@@ -589,8 +597,10 @@ class Store(context: Context) {
      *  episodes marked in Cinopsys show up without a manual sync. */
     fun onResumeRefresh() {
         if (!loggedIn || !loaded || loading) return
-        // Instant sync: refresh on every resume; otherwise 5-minute stale.
-        if (instantSync || System.currentTimeMillis() - lastSyncAt > 5 * 60_000L) refresh()
+        // Alpha19: instant sync still throttled to 90s — force-refreshing
+        // every endpoint on every resume saturated network+main thread.
+        val staleMs = if (instantSync) 90_000L else 5 * 60_000L
+        if (System.currentTimeMillis() - lastSyncAt > staleMs) refresh()
     }
 
     fun loadAll(force: Boolean = false, trackingOnly: Boolean = false) {
@@ -603,14 +613,16 @@ class Store(context: Context) {
                 if (!trackingOnly) async {
                     val tm = trakt.getArray("/movies/trending?limit=30&extended=full,images")
                     val ts = trakt.getArray("/shows/trending?limit=30&extended=full,images")
-                    trendingMovies.clear(); trendingMovies.addAll(tm.mapNotNull {
+                    val tmParsed = offMain { tm.mapNotNull {
                         val o = it as? JsonObject ?: return@mapNotNull null
                         o.o("movie")?.let { m -> parseMedia("movie", m).apply { watchers = o.i("watchers") } }
-                    })
-                    trendingShows.clear(); trendingShows.addAll(ts.mapNotNull {
+                    } }
+                    val tsParsed = offMain { ts.mapNotNull {
                         val o = it as? JsonObject ?: return@mapNotNull null
                         o.o("show")?.let { m -> parseMedia("show", m).apply { watchers = o.i("watchers") } }
-                    })
+                    } }
+                    trendingMovies.clear(); trendingMovies.addAll(tmParsed)
+                    trendingShows.clear(); trendingShows.addAll(tsParsed)
                 }
                 if (!loggedIn) { loading = false; loaded = true; return@launch }
 
@@ -641,16 +653,21 @@ class Store(context: Context) {
                     async { pagedArray("/sync/ratings/$kind", force, "ratings") }
                 }
                 val ratingArrs = ratingJobs.awaitAll()
-                if (ratingArrs.all { it != null }) ratings.clear()
-                ratingArrs.filterNotNull().forEach { arr ->
-                    arr.forEach { el ->
-                        val o = el as? JsonObject ?: return@forEach
-                        val type = o.s("type") ?: return@forEach
-                        val media = o.o(type) ?: return@forEach
-                        val id = media.o("ids").l("trakt")
-                        ratings["$type:$id"] = o.i("rating")
+                val parsedRatings = offMain {
+                    val map = mutableMapOf<String, Int>()
+                    ratingArrs.filterNotNull().forEach { arr ->
+                        arr.forEach { el ->
+                            val o = el as? JsonObject ?: return@forEach
+                            val type = o.s("type") ?: return@forEach
+                            val media = o.o(type) ?: return@forEach
+                            val id = media.o("ids").l("trakt")
+                            map["$type:$id"] = o.i("rating")
+                        }
                     }
+                    map
                 }
+                if (ratingArrs.all { it != null }) ratings.clear()
+                ratings.putAll(parsedRatings)
                 ratingsVersion++
 
                 val wm = async { pagedArray("/sync/watched/movies?extended=full,images", force, "movies") }
@@ -664,8 +681,7 @@ class Store(context: Context) {
 
                 val oldMovies = watchedMovies.associateBy { it.key }
                 val wmArr = wm.await()
-                if (wmArr != null) { watchedMovies.clear()
-                watchedMovies.addAll(wmArr.mapNotNull { el ->
+                if (wmArr != null) { val parsedMovies = offMain { wmArr.mapNotNull { el ->
                     val o = el as? JsonObject ?: return@mapNotNull null
                     val m = o.o("movie") ?: return@mapNotNull null
                     parseMedia("movie", m).apply {
@@ -680,12 +696,12 @@ class Store(context: Context) {
                         }
                         applyRating(this)
                     }
-                }.sortedByDescending { it.lastWatchedAt ?: "" }) }
+                }.sortedByDescending { it.lastWatchedAt ?: "" } }
+                watchedMovies.clear(); watchedMovies.addAll(parsedMovies) }
 
                 val oldShows = watchedShows.associateBy { it.key }
                 val wsArr = ws.await()
-                if (wsArr != null) { watchedShows.clear()
-                watchedShows.addAll(wsArr.mapNotNull { el ->
+                if (wsArr != null) { val parsedShows = offMain { wsArr.mapNotNull { el ->
                     val o = el as? JsonObject ?: return@mapNotNull null
                     val m = o.o("show") ?: return@mapNotNull null
                     parseMedia("show", m).apply {
@@ -716,15 +732,16 @@ class Store(context: Context) {
                         }
                         applyRating(this)
                     }
-                }.sortedByDescending { it.lastWatchedAt ?: "" }) }
+                }.sortedByDescending { it.lastWatchedAt ?: "" } }
+                watchedShows.clear(); watchedShows.addAll(parsedShows) }
                 applyPersistedProgress()
 
-                fun parseListed(arr: List<com.google.gson.JsonElement>, type: String): List<MediaItem> =
-                    arr.mapNotNull { el ->
+                suspend fun parseListed(arr: List<com.google.gson.JsonElement>, type: String): List<MediaItem> =
+                    offMain { arr.mapNotNull { el ->
                         val o = el as? JsonObject ?: return@mapNotNull null
                         val m = o.o(type) ?: return@mapNotNull null
                         parseMedia(type, m).apply { listedAt = o.s("listed_at"); applyRating(this) }
-                    }.sortedByDescending { it.listedAt ?: "" }
+                    }.sortedByDescending { it.listedAt ?: "" } }
 
                 wlm.await()?.let { watchlistMovies.clear(); watchlistMovies.addAll(parseListed(it, "movie")) }
                 wls.await()?.let { watchlistShows.clear(); watchlistShows.addAll(parseListed(it, "show")) }
@@ -732,13 +749,16 @@ class Store(context: Context) {
                 fs.await()?.let { favoriteShows.clear(); favoriteShows.addAll(parseListed(it, "show").onEach { i -> i.favorite = true }) }
 
                 val drArr = dr.await()
-                if (drArr != null) { droppedShows.clear(); droppedMovies.clear() }
-                drArr?.forEach { el ->
-                    val o = el as? JsonObject ?: return@forEach
-                    val type = o.s("type") ?: return@forEach
-                    val m = o.o(type) ?: return@forEach
-                    val item = parseMedia(type, m).apply { droppedAt = o.s("hidden_at"); applyRating(this) }
-                    if (type == "show") droppedShows.add(item) else droppedMovies.add(item)
+                if (drArr != null) {
+                    val parsedDropped = offMain { drArr.mapNotNull { el ->
+                        val o = el as? JsonObject ?: return@mapNotNull null
+                        val type = o.s("type") ?: return@mapNotNull null
+                        val m = o.o(type) ?: return@mapNotNull null
+                        parseMedia(type, m).apply { droppedAt = o.s("hidden_at"); applyRating(this) }
+                    } }
+                    droppedShows.clear(); droppedMovies.clear()
+                    droppedShows.addAll(parsedDropped.filter { it.isShow })
+                    droppedMovies.addAll(parsedDropped.filter { !it.isShow })
                 }
                 if (drArr != null) {
                     droppedKeys = (droppedShows + droppedMovies).map { it.key }.toSet()
@@ -749,8 +769,7 @@ class Store(context: Context) {
                 // Alpha18: lists load on every sync; keep last-good
                 // when the fetch returns empty/fails (never paint 0).
                 val fetchedLists = myLists.await()
-                if (fetchedLists.isNotEmpty()) { lists.clear()
-                lists.addAll(fetchedLists.mapNotNull { el ->
+                if (fetchedLists.isNotEmpty()) { val parsedLists = offMain { fetchedLists.mapNotNull { el ->
                     val o = el as? JsonObject ?: return@mapNotNull null
                     TraktList(
                         traktId = o.o("ids").l("trakt"),
@@ -759,7 +778,8 @@ class Store(context: Context) {
                         itemCount = o.i("item_count"),
                         privacy = o.s("privacy") ?: "",
                     )
-                }) }
+                } }
+                lists.clear(); lists.addAll(parsedLists) }
 
                 // mark watched flags on watchlist/favorites
                 val watchedKeys = (watchedMovies + watchedShows).map { it.key }.toSet()
@@ -872,7 +892,7 @@ class Store(context: Context) {
         // already-loaded library instead.
         val arr = pagedArray("/sync/history", force, "history") ?: return // keep last-good
         val libByKey = (watchedMovies + watchedShows).associateBy { it.key }
-        val all = mutableListOf<HistoryEntry>()
+        val all = offMain { val built = mutableListOf<HistoryEntry>()
         arr.forEach { el ->
             val o = el as? JsonObject ?: return@forEach
             val type = o.s("type") ?: return@forEach
@@ -882,7 +902,7 @@ class Store(context: Context) {
             val id = m.o("ids").l("trakt")
             val lib = libByKey["$mediaType:$id"]
             val ep = o.o("episode")
-            all.add(HistoryEntry(
+            built.add(HistoryEntry(
                 watchedAt = watchedAt, type = type, traktId = id,
                 title = lib?.title ?: m.s("title") ?: "",
                 year = lib?.year ?: m.i("year").takeIf { it > 0 },
@@ -893,12 +913,19 @@ class Store(context: Context) {
                 genres = lib?.genres ?: emptyList(),
             ))
         }
+        built }
         if (all.isEmpty() && lastHistoryCount > 0) return // suspicious empty: keep last-good
-        history.clear(); history.addAll(all.sortedByDescending { it.watchedAt })
+        val sortedHistory = offMain { all.sortedByDescending { it.watchedAt } }
+        history.clear(); history.addAll(sortedHistory)
         historyLoaded = true
-        lastEpisodes = history.count { it.type == "episode" }
-        lastShowMinutes = history.filter { it.type == "episode" }.sumOf { it.runtime.toLong() }
-        lastMovieMinutes = history.filter { it.type == "movie" }.sumOf { it.runtime.toLong() }
+        val totals = offMain { Triple(
+            sortedHistory.count { it.type == "episode" },
+            sortedHistory.filter { it.type == "episode" }.sumOf { it.runtime.toLong() },
+            sortedHistory.filter { it.type == "movie" }.sumOf { it.runtime.toLong() },
+        ) }
+        lastEpisodes = totals.first
+        lastShowMinutes = totals.second
+        lastMovieMinutes = totals.third
         lastHistoryCount = history.size
         prefs.edit()
             .putInt("lg_episodes", lastEpisodes)
@@ -946,7 +973,7 @@ class Store(context: Context) {
         val missing = allItems.filter { it.poster.isNullOrBlank() }
             .distinctBy { it.key }
             .sortedByDescending { it.key in watchingKeys }
-            .take(400)
+            .take(120)
         if (missing.isEmpty()) return
         syncStatus = "Syncing posters"
         var filled = 0
@@ -988,11 +1015,7 @@ class Store(context: Context) {
             }.getOrNull()
             if (map != null) prefs.edit().putString("poster_map", map).apply()
             applyPersistedPosters()
-            imagesVersion++
-            listOf(watchedMovies, watchedShows, watchlistMovies, watchlistShows,
-                favoriteMovies, favoriteShows).forEach { list ->
-                val copy = list.toList(); list.clear(); list.addAll(copy)
-            }
+            imagesVersion++ // alpha19: no full-list copy repaint
         }
     }
 
