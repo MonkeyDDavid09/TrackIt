@@ -134,7 +134,7 @@ object RatingsFetcher {
         withContext(Dispatchers.IO) {
             runCatching {
                 val builder = Request.Builder().url(url)
-                    .header("User-Agent", "TrackIt/2.0.0-alpha10 (Android)")
+                    .header("User-Agent", "TrackIt/2.0 (Android)")
                     .header("Accept", "application/json")
                 if (postBody != null) {
                     builder.post(postBody.toRequestBody("application/json".toMediaType()))
