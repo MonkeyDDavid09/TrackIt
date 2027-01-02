@@ -1087,7 +1087,7 @@ fun DetailScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    items(6) {
+                    items(6, key = { it }) {
                         Column(Modifier.width(88.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(Modifier.size(84.dp).clip(CircleShape).background(C.Card2))
                             Spacer(Modifier.height(8.dp))
