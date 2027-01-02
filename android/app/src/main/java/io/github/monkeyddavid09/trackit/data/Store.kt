@@ -26,9 +26,9 @@ class Store(context: Context) {
     private val prefs = context.getSharedPreferences("trackit_prefs", Context.MODE_PRIVATE)
 
     init {
-        // Alpha10: repair poisoned alpha9 prefs (notif_watchlist key
-        // collision crash loop) BEFORE any typed read below.
-        PrefsSanitizer.sanitize(context)
+        // Alpha20: PrefsSanitizer runs once in MainActivity.onCreate
+        // before setContent; running it again here doubled startup
+        // prefs IO. (Alpha10 repair still happens before any read.)
         trakt.onAuthFailure = {
             // Refresh failed under the production app: prompt re-login,
             // keep every local list/setting/cache exactly as it is.
@@ -569,7 +569,30 @@ class Store(context: Context) {
             kotlinx.coroutines.delay(25_000)
             pullRefreshing = false
         }
-        loadAll(force = true, trackingOnly = true)
+        // Alpha20 incremental sync: one cheap /sync/last_activities
+        // call gates the full refetch (ratings+watched+watchlist+
+        // favourites+dropped+history+calendar). Unchanged activity
+        // (common on resume/pull) = no multi-MB refetch/reparse, so
+        // tabs stay responsive. Changed/unknown = full refresh as
+        // before; last-good data is never erased either way.
+        scope.launch {
+            val acts = runCatching {
+                trakt.getObject("/sync/last_activities")?.toString()
+            }.getOrNull()
+            val prev = prefs.getString("last_activities", null)
+            // gate only within 6h so calendar/upcoming still refreshes daily
+            if (acts != null && acts == prev && loaded &&
+                System.currentTimeMillis() - lastSyncAt < 6 * 3600_000L) {
+                pullRefreshing = false
+                lastSyncAt = System.currentTimeMillis()
+                prefs.edit().putLong("last_sync_at", lastSyncAt).apply()
+                return@launch
+            }
+            if (acts != null) {
+                prefs.edit().putString("last_activities", acts).apply()
+            }
+            loadAll(force = true, trackingOnly = true)
+        }
     }
 
     /** Alpha18: Lists tab must load even after tracking-only refreshes. */
