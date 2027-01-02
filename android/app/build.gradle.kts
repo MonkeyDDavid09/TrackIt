@@ -22,8 +22,8 @@ android {
         applicationId = "io.github.monkeyddavid09.trackit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "2.0.0-alpha19"
+        versionCode = 22
+        versionName = "2.0.0-alpha20"
         vectorDrawables { useSupportLibrary = true }
     }
     signingConfigs {
@@ -38,10 +38,13 @@ android {
     }
     buildTypes {
         release {
-            // Full Compose/Material animation+icon engine retained (no R8 strip):
-            // Rohit asked for the heavy ~20 MB build; libraries are real, not padding.
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // Alpha20 perf round 2: R8 minify+shrink ON. material-icons-
+            // extended ships thousands of unused icons; unminified dex
+            // slowed cold start + class loading on every tab. Keep rules
+            // in proguard-rules.pro cover Room/Work/widget/Gson/Compose.
+            // Size may drop below 15 MB — smoothness wins (Rohit alpha20).
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
