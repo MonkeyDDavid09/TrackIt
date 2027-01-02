@@ -172,15 +172,18 @@ fun shareTrackItApp(context: android.content.Context) {
 }
 
 @Composable
-fun Poster(url: String?, modifier: Modifier = Modifier, radius: Int = 10) {
+fun Poster(url: String?, modifier: Modifier = Modifier, radius: Int = 10, wide: Boolean = false) {
     val context = LocalContext.current
     Box(modifier.clip(RoundedCornerShape(radius.dp)).background(C.Card2)) {
         if (!url.isNullOrBlank()) {
             AsyncImage(
                 // Right-sized decode (posters/backdrops never need full res
                 // on a phone) + memory cache for instant repaints.
+                // Alpha19: was 720x1080 decode for 60dp posters — huge
+                // bitmap churn while scrolling. Right-size by use.
                 model = ImageRequest.Builder(context).data(url)
-                    .size(720, 1080).crossfade(250)
+                    .size(if (wide) 1080 else 360, if (wide) 608 else 540)
+                    .crossfade(120)
                     .memoryCacheKey(url).diskCacheKey(url).build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
@@ -206,7 +209,7 @@ fun CircleImage(url: String?, modifier: Modifier = Modifier) {
         if (!url.isNullOrBlank()) {
             AsyncImage(
                 model = ImageRequest.Builder(context).data(url)
-                    .size(256, 256).crossfade(250)
+                    .size(192, 192).crossfade(120)
                     .memoryCacheKey(url).diskCacheKey(url).build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
