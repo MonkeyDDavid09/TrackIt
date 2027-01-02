@@ -296,7 +296,7 @@ object FillerFetcher {
         withContext(Dispatchers.IO) {
             runCatching {
                 val request = Request.Builder().url(url)
-                    .header("User-Agent", "trackit/2.0.0-alpha14")
+                    .header("User-Agent", "trackit/2.0")
                     .build()
                 jikanHttp.newCall(request).execute().use { resp ->
                     if (!resp.isSuccessful) null
