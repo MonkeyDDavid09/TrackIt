@@ -211,7 +211,7 @@ fun PosterRail(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(items, key = { it.key }) { item ->
+            items(items, key = { it.key + ":" + (it.tmdb ?: it.title) }) { item ->
                 Column(Modifier.width(118.dp).clickable { onOpen(item) }) {
                     PosterWithBadges(
                         item, width = 118, height = 177,
@@ -303,6 +303,10 @@ fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit, 
 
 @Composable
 fun ListsScreen(store: Store, onOpenList: (TraktList) -> Unit) {
+    // Alpha18: never sit on 0 lists after a tracking-only refresh.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (store.lists.isEmpty()) store.refreshLists()
+    }
     var showCreate by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     LazyColumn(
