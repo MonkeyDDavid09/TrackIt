@@ -158,6 +158,16 @@ private data class SettingEntry(
 )
 
 @Composable
+private fun appVersionName(): String {
+    val context = LocalContext.current
+    return remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: ""
+    }
+}
+
+@Composable
 fun SettingsScreen(
     store: Store, onBack: () -> Unit, onLogin: () -> Unit,
     initialPage: String? = null, // QA screenshots
@@ -266,7 +276,7 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(20.dp))
             Text(
-                "TrackIt 2.0.0-alpha12",
+                "TrackIt " + appVersionName(),
                 color = C.Muted2, fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 22.dp),
             )
@@ -911,6 +921,40 @@ private fun IntegrationsPage(store: Store) {
     ) {
         store.useTraktMetadata = it; store.savePref("use_trakt_metadata", it)
     }
+    // Alpha18: optional own TMDB read token; embedded token is default.
+    var tmdbToken by remember { mutableStateOf(store.tmdbTokenOverride) }
+    SettingTextRow(
+        "TMDB data",
+        if (store.tmdbTokenOverride.isBlank())
+            "Built-in TMDB key active — metadata, artwork, cast, box office."
+        else "Your own TMDB key is active.",
+    )
+    androidx.compose.material3.OutlinedTextField(
+        value = tmdbToken,
+        onValueChange = { tmdbToken = it },
+        label = { Text("Own TMDB read token (optional)", color = C.Muted) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedTextColor = C.Text, unfocusedTextColor = C.Text,
+            focusedBorderColor = C.Accent, unfocusedBorderColor = C.Line,
+        ),
+    )
+    SettingActionRow("Save TMDB token") {
+        store.tmdbTokenOverride = tmdbToken.trim()
+        store.savePref(
+            io.github.monkeyddavid09.trackit.data.TmdbConfig.PREF_OVERRIDE,
+            store.tmdbTokenOverride,
+        )
+    }
+    if (store.tmdbTokenOverride.isNotBlank()) {
+        SettingActionRow("Use built-in TMDB key instead") {
+            tmdbToken = ""; store.tmdbTokenOverride = ""
+            store.savePref(
+                io.github.monkeyddavid09.trackit.data.TmdbConfig.PREF_OVERRIDE, "",
+            )
+        }
+    }
 }
 
 @Composable
@@ -1002,7 +1046,7 @@ private fun StoragePage(store: Store, toast: (String) -> Unit) {
 @Composable
 private fun SupportPage(store: Store) {
     val context = LocalContext.current
-    SettingTextRow("TrackIt 2.0.0-alpha12", "Movie & show tracking, Cinopsys-style")
+    SettingTextRow("TrackIt " + appVersionName(), "Movie & show tracking, Cinopsys-style")
     SettingActionRow("Share TrackIt with your circle") {
         shareTrackItApp(context)
     }
@@ -1025,7 +1069,8 @@ private fun SupportPage(store: Store) {
     }
     SettingTextRow(
         "Data sources",
-        "Trakt (library & tracking), TMDB-derived artwork via Cinemeta/Metahub, " +
+        "Data from TMDB (metadata, artwork, cast, seasons, providers, " +
+            "box office; not endorsed by TMDB), Trakt (library & tracking), " +
             "IMDb/Metacritic/Rotten Tomatoes/AniList/TVmaze ratings, Moctale Meter, " +
             "JustWatch availability, Wikipedia/Wikidata/Sacnilk box office. " +
             "No API keys needed.",
