@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit
  * stripped, every figure carries its source label.
  */
 
-private val enrichHttp = OkHttpClient.Builder()
+private val enrichHttp = OkHttpClient.Builder().dispatcher(okhttp3.Dispatcher().apply { maxRequests = 24; maxRequestsPerHost = 6 })
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
     .build()
