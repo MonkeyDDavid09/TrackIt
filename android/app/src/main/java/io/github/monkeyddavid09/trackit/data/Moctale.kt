@@ -74,7 +74,7 @@ fun moctaleUrl(item: MediaItem): String? =
 
 /** "<1%" is kept as -1 so the UI can show <1% instead of a fake 0%. */
 private fun pctValue(raw: String): Int =
-    if (raw.trim() == "<1") -1 else raw.trim().toIntOrNull() ?: 0
+    if (raw.trim() == "<1") -1 else (raw.trim().toIntOrNull() ?: 0).coerceIn(0, 100)
 
 /** Parse the meter from page HTML/text. Returns null when absent,
  *  "No Reviews Yet", or all-zero. Pure function (unit-tested). */
@@ -185,7 +185,10 @@ object MoctaleFetcher {
     private const val POSITIVE_CACHE_MS = 7L * 24 * 60 * 60 * 1000
     private const val NEGATIVE_CACHE_MS = 24L * 60 * 60 * 1000
 
-    suspend fun fetch(context: Context, item: MediaItem): MoctaleMeter? {
+    suspend fun fetch(context: Context, item: MediaItem): MoctaleMeter? =
+        guardedSection(context, "moctale") { fetchInternal(context, item) }
+
+    private suspend fun fetchInternal(context: Context, item: MediaItem): MoctaleMeter? {
         val url = moctaleUrl(item) ?: return null
         val prefs = context.getSharedPreferences("trackit_moctale", Context.MODE_PRIVATE)
         val key = item.key
@@ -340,6 +343,17 @@ object MoctaleFetcher {
                         override fun onPageFinished(view: WebView?, pageUrl: String?) {
                             // Let the meter render / challenge settle.
                             handler.postDelayed({ extract() }, 2000)
+                        }
+
+                        // Alpha12: a WebView renderer death must NEVER
+                        // close the app (default behaviour kills the
+                        // process). Report failure, section link-outs.
+                        override fun onRenderProcessGone(
+                            view: WebView?,
+                            detail: android.webkit.RenderProcessGoneDetail?,
+                        ): Boolean {
+                            finish(null)
+                            return true
                         }
 
                         override fun onReceivedError(
