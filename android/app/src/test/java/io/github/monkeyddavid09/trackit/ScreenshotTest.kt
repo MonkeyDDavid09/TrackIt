@@ -1130,4 +1130,87 @@ class ScreenshotTest {
         }
         shot("49-tablet-empty-stats")
     }
+
+    // ---- alpha12 crash regression: the two named crashing movies ----
+
+    @Test
+    fun capture_satlujDetailAlpha12() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    DetailScreen(
+                        store,
+                        movie("Satluj", 70).copy(
+                            year = 2026, rating = 8.8, imdb = "tt28089784",
+                            released = "2026-07-03",
+                        ),
+                        onBack = {}, onOpen = {},
+                        seededRatings = ExternalRatings(imdb = 8.8),
+                        // Live alpha12 check: JustWatch IN has no offers yet.
+                        seededAvailability = Availability(country = "IN"),
+                        seededBoxOffice = BoxOffice(
+                            budget = MoneyFigure("$4.5M", "USD", 4.5e6),
+                            budgetSource = "Wikipedia",
+                        ),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        repeat(3) {
+            rule.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.85f, endY = height * 0.3f, durationMillis = 300)
+            }
+            rule.waitForIdle(); Thread.sleep(250)
+        }
+        shot("50-satluj-detail-alpha12")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi")
+    fun capture_tabletChaserDetailAlpha12() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = C.Bg, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(C.Bg),
+                    contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                        DetailScreen(
+                            store,
+                            movie("The Chaser", 71).copy(imdb = "tt1190539"),
+                            onBack = {}, onOpen = {},
+                            seededRatings = ExternalRatings(
+                                imdb = 7.8, metacritic = 64, rtScore = 82,
+                            ),
+                            seededAvailability = Availability(
+                                groups = listOf(OfferGroup("Stream", listOf(
+                                    ProviderOffer("Amazon Prime Video",
+                                        monetization = "FLATRATE", quality = "HD"),
+                                    ProviderOffer("Amazon Prime Video with Ads",
+                                        monetization = "FLATRATE", quality = "HD"),
+                                ))),
+                                source = "JustWatch", country = "IN",
+                            ),
+                            seededBoxOffice = BoxOffice(
+                                budget = MoneyFigure("$2.6M", "USD", 2.6e6),
+                                gross = MoneyFigure("$35.8M", "USD", 35.8e6),
+                                grossSource = "Wikipedia", budgetSource = "Wikidata",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        repeat(3) {
+            rule.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.85f, endY = height * 0.3f, durationMillis = 300)
+            }
+            rule.waitForIdle(); Thread.sleep(250)
+        }
+        shot("51-tablet-chaser-detail-alpha12")
+    }
 }
