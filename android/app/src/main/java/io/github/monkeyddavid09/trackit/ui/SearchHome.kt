@@ -238,6 +238,7 @@ fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit, 
     val recent = (store.watchedMovies + store.watchedShows)
         .filter { !store.isDropped(it) }
         .sortedByDescending { it.lastWatchedAt ?: "" }.take(15)
+    PullRefresh(store) {
     LazyColumn(
         Modifier.fillMaxSize().background(Color.Black),
         contentPadding = PaddingValues(bottom = 144.dp),
@@ -281,6 +282,7 @@ fun HomeScreen(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit, 
         item { PosterRail(store, "Trending Movies", store.trendingMovies, onOpen, onSeeAll = { onSeeAll("trendingMovies", "Trending Movies") }) }
         item { PosterRail(store, "Recently Watched", recent, onOpen, onSeeAll = { onSeeAll("recent", "Recently Watched") }) }
         item { PosterRail(store, "Your Watchlist", store.watchlistMovies + store.watchlistShows, onOpen, onSeeAll = { onSeeAll("watchlist", "Watchlist") }) }
+    }
     }
 }
 

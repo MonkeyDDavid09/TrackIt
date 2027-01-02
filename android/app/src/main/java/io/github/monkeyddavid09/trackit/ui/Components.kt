@@ -87,7 +87,11 @@ fun Poster(url: String?, modifier: Modifier = Modifier, radius: Int = 10) {
     Box(modifier.clip(RoundedCornerShape(radius.dp)).background(C.Card2)) {
         if (!url.isNullOrBlank()) {
             AsyncImage(
-                model = ImageRequest.Builder(context).data(url).crossfade(250).build(),
+                // Right-sized decode (posters/backdrops never need full res
+                // on a phone) + memory cache for instant repaints.
+                model = ImageRequest.Builder(context).data(url)
+                    .size(720, 1080).crossfade(250)
+                    .memoryCacheKey(url).diskCacheKey(url).build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -102,7 +106,9 @@ fun CircleImage(url: String?, modifier: Modifier = Modifier) {
     Box(modifier.clip(CircleShape).background(C.Card2)) {
         if (!url.isNullOrBlank()) {
             AsyncImage(
-                model = ImageRequest.Builder(context).data(url).crossfade(250).build(),
+                model = ImageRequest.Builder(context).data(url)
+                    .size(256, 256).crossfade(250)
+                    .memoryCacheKey(url).diskCacheKey(url).build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

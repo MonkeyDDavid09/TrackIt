@@ -23,6 +23,7 @@ import io.github.monkeyddavid09.trackit.data.CalendarEntry
 import io.github.monkeyddavid09.trackit.data.ExternalRatings
 import io.github.monkeyddavid09.trackit.data.HistoryEntry
 import io.github.monkeyddavid09.trackit.data.MediaItem
+import io.github.monkeyddavid09.trackit.data.MoctaleMeter
 import io.github.monkeyddavid09.trackit.data.Store
 import io.github.monkeyddavid09.trackit.data.UserProfile
 import io.github.monkeyddavid09.trackit.ui.C
@@ -253,7 +254,7 @@ class ScreenshotTest {
                 val store = seededStore()
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     DetailScreen(store, show("12 Monkeys", 1), onBack = {}, onOpen = {},
-                        seededRatings = ExternalRatings(imdb = 7.7, metacritic = 57, rtAverage = 7.3))
+                        seededRatings = ExternalRatings(imdb = 7.7, metacritic = 57, rtAverage = 7.3, tvmaze = 7.7))
                 }
             }
         }
@@ -268,7 +269,9 @@ class ScreenshotTest {
                 val store = seededStore()
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     DetailScreen(store, movie("The Chaser", 10), onBack = {}, onOpen = {},
-                        seededRatings = ExternalRatings(imdb = 7.8, metacritic = 64, rtAverage = 6.6))
+                        seededRatings = ExternalRatings(imdb = 7.8, metacritic = 64, rtAverage = 6.6),
+                        seededMoctale = MoctaleMeter(72, 24, 3, 1, 288, 400,
+                            "https://www.moctale.in/content/the-chaser-2008"))
                 }
             }
         }
@@ -513,6 +516,45 @@ class ScreenshotTest {
             }
         }
         shot("13-year-review")
+    }
+
+    @Test
+    fun capture_moctaleBreakdown() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    DetailScreen(store, movie("Drishyam", 20).apply { }, onBack = {}, onOpen = {},
+                        seededRatings = ExternalRatings(imdb = 8.2),
+                        seededMoctale = MoctaleMeter(80, 20, -1, 0, 6510, 8136,
+                            "https://www.moctale.in/content/drishyam-2015"))
+                }
+            }
+        }
+        rule.waitForIdle()
+        repeat(2) {
+            rule.onRoot().performTouchInput {
+                swipeUp(startY = height * 0.85f, endY = height * 0.3f, durationMillis = 300)
+            }
+            rule.waitForIdle(); Thread.sleep(250)
+        }
+        shot("25-moctale-breakdown")
+    }
+
+    @Test
+    fun capture_animeDetail() {
+        org.junit.Assume.assumeTrue(System.getenv("TRACKIT_SHOTS") != null)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = C.Card)) {
+                val store = seededStore()
+                Box(Modifier.fillMaxSize().background(Color.Black)) {
+                    DetailScreen(store, show("One Piece", 30), onBack = {}, onOpen = {},
+                        seededRatings = ExternalRatings(imdb = 9.0, anilist = 88, tvmaze = 8.9))
+                }
+            }
+        }
+        shot("26-anime-detail-ratings")
     }
 
     @Test

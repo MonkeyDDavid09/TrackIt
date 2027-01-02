@@ -142,6 +142,17 @@ fun TrackItApp() {
     }
 
     LaunchedEffect(Unit) { store.loadAll() }
+    // Refresh tracking on resume when stale (marks made in Cinopsys).
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                store.onResumeRefresh()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(store.loggedIn) {
         if (store.loggedIn) browsing = false
     }

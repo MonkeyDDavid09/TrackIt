@@ -67,6 +67,9 @@ import io.github.monkeyddavid09.trackit.data.EpisodeItem
 import io.github.monkeyddavid09.trackit.data.ExternalRatings
 import io.github.monkeyddavid09.trackit.data.MediaItem
 import io.github.monkeyddavid09.trackit.data.RatingsFetcher
+import io.github.monkeyddavid09.trackit.data.MoctaleFetcher
+import io.github.monkeyddavid09.trackit.data.MoctaleMeter
+import io.github.monkeyddavid09.trackit.data.moctaleUrl
 import io.github.monkeyddavid09.trackit.data.PersonItem
 import io.github.monkeyddavid09.trackit.data.SeasonItem
 import io.github.monkeyddavid09.trackit.data.Store
@@ -79,12 +82,14 @@ import io.github.monkeyddavid09.trackit.data.o
 import io.github.monkeyddavid09.trackit.data.parseImages
 import io.github.monkeyddavid09.trackit.data.parseMedia
 import io.github.monkeyddavid09.trackit.data.s
+import kotlinx.coroutines.launch
 
 @Composable
 fun DetailScreen(
     store: Store, initial: MediaItem,
     onBack: () -> Unit, onOpen: (MediaItem) -> Unit,
     seededRatings: ExternalRatings? = null, // QA screenshots only
+    seededMoctale: MoctaleMeter? = null, // QA screenshots only
 ) {
     val context = LocalContext.current
     var item by remember(initial.key) { mutableStateOf(initial) }
@@ -102,12 +107,28 @@ fun DetailScreen(
     // External ratings (IMDb/Metacritic/RT), keyless — see Ratings.kt.
     var external by remember(initial.key) { mutableStateOf(seededRatings) }
     var ratingsLoading by remember(initial.key) { mutableStateOf(false) }
+    var castLoading by remember(initial.key) { mutableStateOf(true) }
+    var seasonsLoading by remember(initial.key) { mutableStateOf(initial.isShow) }
+    val episodesLoaded = remember(initial.key) { mutableStateListOf<Int>() }
+    // Recompose header/buttons when progress changes (mark-next etc.).
+    @Suppress("UNUSED_EXPRESSION") store.progressVersion
 
-    LaunchedEffect(item.imdb, item.key) {
-        if (external == null && !item.imdb.isNullOrBlank()) {
-            ratingsLoading = true
-            external = RatingsFetcher.fetch(context, item)
-            ratingsLoading = false
+    var moctale by remember(initial.key) { mutableStateOf(seededMoctale) }
+    var moctaleDone by remember(initial.key) { mutableStateOf(seededMoctale != null) }
+    LaunchedEffect(item.key) {
+        // Ratings + Moctale in parallel with the rest of the page.
+        launch {
+            if (external == null) {
+                ratingsLoading = true
+                external = RatingsFetcher.fetch(context, item)
+                ratingsLoading = false
+            }
+        }
+        launch {
+            if (moctale == null) {
+                moctale = MoctaleFetcher.fetch(context, item)
+            }
+            moctaleDone = true
         }
     }
 
@@ -117,91 +138,126 @@ fun DetailScreen(
     val isFavorite = item.favorite ||
         (store.favoriteMovies + store.favoriteShows).any { it.key == item.key }
 
+    // Detail renders instantly from the library item already in hand;
+    // every section below fetches in PARALLEL (cached 12h) and paints as
+    // it lands — alpha7 was a sequential waterfall (full -> people ->
+    // lists -> related -> progress -> all-episodes seasons).
     LaunchedEffect(item.key) {
         val kind = if (item.isShow) "shows" else "movies"
-        val full = store.trakt.getObject("/$kind/${item.traktId}?extended=full,images")
-        if (full != null) {
-            val fresh = parseMedia(item.type, full)
-            fresh.userRating = store.ratingOf(item)
-            fresh.watched = isWatched; fresh.plays = item.plays
-            fresh.lastWatchedAt = item.lastWatchedAt
-            fresh.watchedEps = item.watchedEps; fresh.totalEps = item.totalEps
-            fresh.seasonProgress = item.seasonProgress
-            fresh.nextSeason = item.nextSeason; fresh.nextEpisode = item.nextEpisode
-            fresh.nextTitle = item.nextTitle; fresh.nextAired = item.nextAired
-            fresh.completedEps = item.completedEps; fresh.progressLoaded = item.progressLoaded
-            fresh.favorite = isFavorite
-            item = fresh
+        launch {
+            val full = store.cachedTrakt("/$kind/${item.traktId}?extended=full,images")
+                as? JsonObject
+            if (full != null) {
+                val fresh = parseMedia(item.type, full)
+                fresh.userRating = store.ratingOf(item)
+                fresh.watched = isWatched; fresh.plays = item.plays
+                fresh.lastWatchedAt = item.lastWatchedAt
+                fresh.watchedEps = item.watchedEps; fresh.totalEps = item.totalEps
+                fresh.seasonProgress = item.seasonProgress
+                fresh.nextSeason = item.nextSeason; fresh.nextEpisode = item.nextEpisode
+                fresh.nextTitle = item.nextTitle; fresh.nextAired = item.nextAired
+                fresh.completedEps = item.completedEps; fresh.progressLoaded = item.progressLoaded
+                fresh.favorite = isFavorite
+                if (fresh.poster.isNullOrBlank()) fresh.poster = item.poster
+                if (fresh.fanart.isNullOrBlank()) fresh.fanart = item.fanart
+                item = fresh
+            }
         }
-        val people = store.trakt.getObject("/$kind/${item.traktId}/people?extended=full,images")
-        cast.clear()
-        people?.arr("cast")?.forEach { el ->
-            val o = el as? JsonObject ?: return@forEach
-            val person = o.o("person") ?: return@forEach
-            cast.add(PersonItem(
-                name = person.s("name") ?: "",
-                role = o.s("character") ?: o.arr("characters").firstOrNull()?.asString ?: "",
-                headshot = parseImages(person, "headshot"),
-                traktId = person.o("ids").l("trakt"),
-            ))
-        }
-        people?.arr("crew")?.forEach { el ->
-            val o = el as? JsonObject ?: return@forEach
-            o.arr("directing").forEach { dEl ->
-                val d = dEl as? JsonObject ?: return@forEach
-                val person = d.o("person") ?: return@forEach
-                cast.add(0, PersonItem(
-                    name = person.s("name") ?: "", role = d.s("job") ?: "Director",
+        launch {
+            val people = store.cachedTrakt("/$kind/${item.traktId}/people?extended=full,images")
+                as? JsonObject
+            val parsed = mutableListOf<PersonItem>()
+            people?.arr("crew")?.forEach { el ->
+                val o = el as? JsonObject ?: return@forEach
+                o.arr("directing").forEach { dEl ->
+                    val d = dEl as? JsonObject ?: return@forEach
+                    val person = d.o("person") ?: return@forEach
+                    parsed.add(PersonItem(
+                        name = person.s("name") ?: "", role = d.s("job") ?: "Director",
+                        headshot = parseImages(person, "headshot"),
+                        traktId = person.o("ids").l("trakt"),
+                    ))
+                }
+            }
+            people?.arr("cast")?.forEach { el ->
+                val o = el as? JsonObject ?: return@forEach
+                val person = o.o("person") ?: return@forEach
+                parsed.add(PersonItem(
+                    name = person.s("name") ?: "",
+                    role = o.s("character") ?: o.arr("characters").firstOrNull()?.asString ?: "",
                     headshot = parseImages(person, "headshot"),
                     traktId = person.o("ids").l("trakt"),
                 ))
             }
+            cast.clear(); cast.addAll(parsed)
+            castLoading = false
         }
-        // Lists containing this title; section hides entirely when none/unknown.
-        val listsArr = store.trakt.getArray("/$kind/${item.traktId}/lists?limit=10")
-        inLists.clear()
-        inLists.addAll(listsArr.mapNotNull { el ->
-            val o = el as? JsonObject ?: return@mapNotNull null
-            val name = o.s("name") ?: return@mapNotNull null
-            name to o.i("item_count")
-        })
-        val rel = store.trakt.getArray("/$kind/${item.traktId}/related?extended=full,images&limit=20")
-        related.clear()
-        related.addAll(rel.mapNotNull { el ->
-            (el as? JsonObject)?.let { parseMedia(item.type, it) }
-        })
-        if (item.isShow) {
-            // Exact watched-episode flags + season progress (cached in Store).
-            store.fetchProgress(item)
-            val sArr = store.trakt.getArray(
-                "/shows/${item.traktId}/seasons?extended=full,episodes,images"
-            )
-            seasons.clear()
-            seasons.addAll(sArr.mapNotNull { el ->
+        launch {
+            // Lists containing this title; section hides when none/unknown.
+            val listsArr = (store.cachedTrakt("/$kind/${item.traktId}/lists?limit=10")
+                as? com.google.gson.JsonArray)?.toList() ?: emptyList()
+            inLists.clear()
+            inLists.addAll(listsArr.mapNotNull { el ->
                 val o = el as? JsonObject ?: return@mapNotNull null
-                val num = o.i("number")
-                val eps = o.arr("episodes").mapNotNull { eEl ->
-                    val e = eEl as? JsonObject ?: return@mapNotNull null
-                    EpisodeItem(
-                        season = e.i("season"), number = e.i("number"),
-                        title = e.s("title") ?: "", overview = e.s("overview") ?: "",
-                        rating = e.d("rating"), firstAired = e.s("first_aired"),
-                        runtime = e.i("runtime"),
-                        thumb = parseImages(e, "screenshot"),
-                        watched = "${e.i("season")}:${e.i("number")}" in item.completedEps,
-                        traktId = e.o("ids").l("trakt"),
-                    )
-                }
-                SeasonItem(
-                    number = num, title = o.s("title") ?: "Season $num",
-                    rating = o.d("rating"), episodeCount = o.i("episode_count"),
-                    airedEpisodes = o.i("aired_episodes"),
-                    poster = parseImages(o, "poster"),
-                    overview = o.s("overview") ?: "", episodes = eps,
-                )
-            }.filter { store.showSpecials || it.number > 0 }
-                .sortedByDescending { it.number })
+                val name = o.s("name") ?: return@mapNotNull null
+                name to o.i("item_count")
+            })
         }
+        launch {
+            val rel = (store.cachedTrakt(
+                "/$kind/${item.traktId}/related?extended=full,images&limit=20"
+            ) as? com.google.gson.JsonArray)?.toList() ?: emptyList()
+            related.clear()
+            related.addAll(rel.mapNotNull { el ->
+                (el as? JsonObject)?.let { parseMedia(item.type, it) }
+            })
+        }
+        if (item.isShow) {
+            launch { store.fetchProgress(item) }
+            launch {
+                // Season metadata only — episodes lazy-load per season on
+                // expand (a 1,100-episode show must not block the page).
+                val sArr = (store.cachedTrakt(
+                    "/shows/${item.traktId}/seasons?extended=full,images"
+                ) as? com.google.gson.JsonArray)?.toList() ?: emptyList()
+                seasons.clear()
+                seasons.addAll(sArr.mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    val num = o.i("number")
+                    SeasonItem(
+                        number = num, title = o.s("title") ?: "Season $num",
+                        rating = o.d("rating"), episodeCount = o.i("episode_count"),
+                        airedEpisodes = o.i("aired_episodes"),
+                        poster = parseImages(o, "poster"),
+                        overview = o.s("overview") ?: "",
+                    )
+                }.filter { store.showSpecials || it.number > 0 }
+                    .sortedByDescending { it.number })
+                seasonsLoading = false
+            }
+        }
+    }
+
+    // Lazy episode load for the expanded season.
+    LaunchedEffect(expandedSeason) {
+        val sn = expandedSeason ?: return@LaunchedEffect
+        if (sn in episodesLoaded) return@LaunchedEffect
+        val season = seasons.firstOrNull { it.number == sn } ?: return@LaunchedEffect
+        val eps = store.seasonEpisodes(item.traktId, sn)
+        season.episodes = eps.mapNotNull { eEl ->
+            val e = eEl as? JsonObject ?: return@mapNotNull null
+            EpisodeItem(
+                season = e.i("season").takeIf { it >= 0 } ?: sn,
+                number = e.i("number"),
+                title = e.s("title") ?: "", overview = e.s("overview") ?: "",
+                rating = e.d("rating"), firstAired = e.s("first_aired"),
+                runtime = e.i("runtime"),
+                thumb = parseImages(e, "screenshot"),
+                watched = "${e.i("season")}:${e.i("number")}" in item.completedEps,
+                traktId = e.o("ids").l("trakt"),
+            )
+        }
+        episodesLoaded.add(sn)
     }
 
     LazyColumn(
@@ -392,6 +448,72 @@ fun DetailScreen(
                         ) { openUrl(ext.rtUrl) }
                     }
                 }
+                if (ext?.anilist != null) {
+                    item {
+                        RatingPill(
+                            badge = {
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF02A9FF))
+                                        .padding(horizontal = 5.dp, vertical = 3.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("AniList", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                }
+                            },
+                            value = "${ext.anilist}%",
+                        ) { openUrl(ext.anilistUrl) }
+                    }
+                }
+                if (ext?.tvmaze != null) {
+                    item {
+                        RatingPill(
+                            badge = {
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF3C948B))
+                                        .padding(horizontal = 5.dp, vertical = 3.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("TVmaze", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                }
+                            },
+                            value = String.format("%.1f", ext.tvmaze),
+                        ) { openUrl(ext.tvmazeUrl) }
+                    }
+                }
+                // Moctale Meter pill; when the meter itself is blocked/
+                // missing, a link-out pill still opens the Moctale page.
+                val moctaleLink = moctale?.url ?: moctaleUrl(item)
+                if (moctale != null) {
+                    item {
+                        RatingPill(
+                            badge = {
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFFE8B33D))
+                                        .padding(horizontal = 5.dp, vertical = 3.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("Moctale", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                }
+                            },
+                            value = "${moctale!!.leadingPct}% ${moctale!!.leadingLabel}",
+                        ) { openUrl(moctale!!.url) }
+                    }
+                } else if (moctaleDone && moctaleLink != null) {
+                    item {
+                        RatingPill(
+                            badge = {
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF3A3D42))
+                                        .padding(horizontal = 5.dp, vertical = 3.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("Moctale", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                }
+                            },
+                            value = "↗",
+                        ) { openUrl(moctaleLink) }
+                    }
+                }
                 if (ratingsLoading && ext == null) {
                     item { RatingsShimmerPill() }
                 }
@@ -555,7 +677,82 @@ fun DetailScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
-        // Cast & Crew
+        // Moctale Meter breakdown (only when real meter data loaded)
+        if (moctale != null) {
+            item {
+                val m = moctale!!
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(16.dp)).background(C.Card)
+                        .clickable {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(m.url)))
+                            }
+                        }
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Moctale Meter", color = Color.White, fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "${m.votesFor}/${m.votesTotal} votes", color = C.Muted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    listOf(
+                        Triple("Perfection", m.perfection, Color(0xFF22C55E)),
+                        Triple("Go For It", m.goForIt, Color(0xFFA8C7FA)),
+                        Triple("Timepass", m.timepass, Color(0xFFF59E0B)),
+                        Triple("Skip", m.skip, Color(0xFFE5484D)),
+                    ).forEach { (label, pct, color) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, color = C.Muted, fontSize = 13.sp, modifier = Modifier.width(86.dp))
+                            Box(
+                                Modifier.weight(1f).height(8.dp)
+                                    .clip(RoundedCornerShape(999.dp)).background(C.Card2)
+                            ) {
+                                Box(
+                                    Modifier.fillMaxWidth((pct.coerceAtLeast(0)) / 100f).height(8.dp)
+                                        .clip(RoundedCornerShape(999.dp)).background(color)
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                if (pct < 0) "<1%" else "$pct%",
+                                color = Color.White, fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.width(38.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+        // Cast & Crew (skeleton while the parallel fetch lands)
+        if (castLoading && cast.isEmpty()) {
+            item {
+                SectionTitle("Cast & Crew", modifier = Modifier.padding(horizontal = 16.dp))
+                Spacer(Modifier.height(16.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    items(6) {
+                        Column(Modifier.width(88.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.size(84.dp).clip(CircleShape).background(C.Card2))
+                            Spacer(Modifier.height(8.dp))
+                            Box(Modifier.width(64.dp).height(12.dp).clip(RoundedCornerShape(6.dp)).background(C.Card2))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(26.dp))
+            }
+        }
         if (cast.isNotEmpty()) {
             item {
                 Row(
@@ -631,6 +828,19 @@ fun DetailScreen(
             }
         }
         // Seasons
+        if (item.isShow && seasonsLoading && seasons.isEmpty()) {
+            item {
+                SectionTitle("Seasons", modifier = Modifier.padding(horizontal = 16.dp))
+                Spacer(Modifier.height(14.dp))
+                repeat(3) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
+                            .height(58.dp).clip(RoundedCornerShape(16.dp)).background(C.Card)
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
         if (item.isShow && seasons.isNotEmpty()) {
             item {
                 val remainingEps = (item.totalEps - item.watchedEps).coerceAtLeast(0)
@@ -688,6 +898,12 @@ fun DetailScreen(
                     }
                     AnimatedVisibility(expandedSeason == season.number) {
                         Column(Modifier.padding(top = 6.dp)) {
+                            if (season.number !in episodesLoaded) {
+                                Text(
+                                    "Loading episodes…", color = C.Muted, fontSize = 13.sp,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
                             season.episodes.sortedBy { it.number }.forEach { ep ->
                                 EpisodeRow(store, item, ep) { ok ->
                                     toast = if (ok) {

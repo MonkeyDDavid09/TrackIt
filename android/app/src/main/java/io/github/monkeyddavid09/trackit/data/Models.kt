@@ -65,7 +65,7 @@ data class SeasonItem(
     val number: Int, val title: String = "", val rating: Double = 0.0,
     val episodeCount: Int = 0, val airedEpisodes: Int = 0,
     val poster: String? = null, val overview: String = "",
-    val episodes: List<EpisodeItem> = emptyList(),
+    var episodes: List<EpisodeItem> = emptyList(),
 )
 
 data class PersonItem(val name: String, val role: String, val headshot: String? = null, val traktId: Long = 0)
@@ -119,6 +119,27 @@ fun parseImages(obj: JsonObject?, kind: String): String? {
     val images = obj.o("images") ?: return null
     val list = images.arr(kind)
     return imgUrl(list.firstOrNull()?.takeIf { !it.isJsonNull }?.asString)
+}
+
+/**
+ * First unwatched AIRED regular episode from per-season progress
+ * (season -> completed to aired) and the completed set ("season:episode").
+ * Specials (season 0) never block the next episode. Returns
+ * (season, episode) or null when caught up / unknown.
+ */
+fun deriveNextEpisode(
+    seasonProgress: Map<Int, Pair<Int, Int>>,
+    completedEps: Set<String>,
+): Pair<Int, Int>? {
+    for ((sn, pair) in seasonProgress.toSortedMap()) {
+        if (sn == 0) continue
+        val aired = pair.second
+        if (aired <= 0) continue
+        for (en in 1..aired) {
+            if ("$sn:$en" !in completedEps) return sn to en
+        }
+    }
+    return null
 }
 
 fun parseMedia(type: String, obj: JsonObject): MediaItem {

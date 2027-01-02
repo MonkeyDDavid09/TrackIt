@@ -4,26 +4,40 @@ import android.content.Context
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
- * External ratings (IMDb / Metacritic / Rotten Tomatoes) with NO api key.
+ * External ratings with NO api key, fetched in PARALLEL (alpha8: alpha7
+ * was sequential Streamx-then-Cinemeta and cached partial results for
+ * 7 days, so many titles showed only Trakt).
  *
- * Sources (verified live 2027-01-01):
- *  - Streamx scores: GET https://api.streamx.qzz.io/scores/{movie|show}/{imdb_id}
- *    -> imdb.rating, metacritic.critics.score,
- *       rottenTomatoes.critics {score (% or null), averageRating}
- *  - Cinemeta fallback for IMDb:
- *    GET https://v3-cinemeta.strem.io/meta/{movie|series}/{imdb_id}.json
- *    -> meta.imdbRating
+ * Sources (keyless; verified live 2027-01-01/02 where reachable):
+ *  - Streamx scores: api.streamx.qzz.io/scores/{movie|show}/{imdb_id}
+ *    -> IMDb + Metacritic + Rotten Tomatoes.
+ *  - Cinemeta: v3-cinemeta.strem.io/meta/{movie|series}/{imdb_id}.json
+ *    -> IMDb rating (always fetched in parallel, not just fallback).
+ *  - TVMaze (shows): api.tvmaze.com/lookup/shows?imdb={id} -> rating.average
+ *    (verified: 12 Monkeys 7.7).
+ *  - AniList (anime): graphql.anilist.co averageScore % — blocked from the
+ *    build VM's IP (403), may work on device; hides gracefully if not.
+ *  - Wikidata: search haswbstatement:P345={imdb} -> entity claims P444
+ *    review scores (qualifier P447: Q105584 Rotten Tomatoes,
+ *    Q150248 Metacritic), P1258/P1712 slugs for source URLs.
+ *    (Verified: The Chaser RT 6.7/10; Shawshank RT-style 95% under a
+ *    different reviewer, correctly ignored.)
  *
- * IMDb id comes from Trakt ids. RT/Metacritic are only shown when the
- * returned title/year match the detail title/year (wrong-match guard).
- * RT shows its % only when the source gives one; otherwise the average
- * rating /10 — a % is never invented. Results cache per title for 7 days.
+ * IMDb id comes from Trakt ids. RT/Metacritic only show when title/year
+ * (or source-URL slug) match — wrong-match guard. RT % only when the
+ * source gives one, else average/10; never invented. Positive cache 7d,
+ * empty/negative 24h, transient failures not cached as empty-for-week.
  */
 data class ExternalRatings(
     val imdb: Double? = null,
@@ -33,19 +47,25 @@ data class ExternalRatings(
     val rtScore: Int? = null,        // Tomatometer % when the source has one
     val rtAverage: Double? = null,   // average rating /10 otherwise
     val rtUrl: String? = null,
+    val anilist: Int? = null,        // AniList averageScore %
+    val anilistUrl: String? = null,
+    val tvmaze: Double? = null,
+    val tvmazeUrl: String? = null,
 ) {
-    val isEmpty get() = imdb == null && metacritic == null && rtScore == null && rtAverage == null
+    val isEmpty get() = imdb == null && metacritic == null && rtScore == null &&
+        rtAverage == null && anilist == null && tvmaze == null
 }
 
 object RatingsFetcher {
     private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    private const val CACHE_MS = 7L * 24 * 60 * 60 * 1000
+    private const val POSITIVE_CACHE_MS = 7L * 24 * 60 * 60 * 1000
+    private const val NEGATIVE_CACHE_MS = 24L * 60 * 60 * 1000
 
-    private fun normTitle(t: String): String =
+    fun normTitle(t: String): String =
         t.lowercase()
             .replace("&", "and")
             .replace(Regex("[^a-z0-9 ]"), " ")
@@ -53,28 +73,46 @@ object RatingsFetcher {
             .trim()
             .removePrefix("the ")
 
-    /** Title/year guard for RT/Metacritic (slug-matched upstream, can mismatch). */
-    private fun matches(item: MediaItem, title: String?, year: Int?): Boolean {
-        if (title.isNullOrBlank()) return false
-        if (normTitle(title) != normTitle(item.title)) return false
+    /** Title/year guard for slug-matched sources (can mismatch upstream).
+     *  Also accepts when the source URL slug matches the title slug. */
+    private fun matches(
+        item: MediaItem, title: String?, year: Int?, url: String? = null,
+    ): Boolean {
         val iy = item.year
-        if (iy != null && year != null && year > 0 && kotlin.math.abs(iy - year) > 1) return false
-        return true
+        if (iy != null && year != null && year > 0 && kotlin.math.abs(iy - year) > 1) {
+            return false
+        }
+        if (!title.isNullOrBlank() && normTitle(title) == normTitle(item.title)) return true
+        if (!url.isNullOrBlank()) {
+            val slug = normTitle(item.title).replace(" ", "-")
+            val urlNorm = url.lowercase().replace("_", "-")
+            if (slug.length >= 3 && urlNorm.contains(slug)) return true
+        }
+        return false
     }
 
-    private suspend fun getJson(url: String): JsonObject? = withContext(Dispatchers.IO) {
-        runCatching {
-            val req = Request.Builder().url(url)
-                .header("User-Agent", "TrackIt/2.0.0-alpha7 (Android)")
-                .build()
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val text = resp.body?.string().orEmpty()
-                if (text.isBlank()) null
-                else JsonParser.parseString(text).takeIf { it.isJsonObject }?.asJsonObject
-            }
-        }.getOrNull()
-    }
+    private fun isAnime(item: MediaItem): Boolean =
+        "anime" in item.genres ||
+            (item.country?.lowercase() in setOf("jp", "kr", "cn") &&
+                "animation" in item.genres)
+
+    private suspend fun getJson(url: String, postBody: String? = null): JsonObject? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val builder = Request.Builder().url(url)
+                    .header("User-Agent", "TrackIt/2.0.0-alpha8 (Android)")
+                    .header("Accept", "application/json")
+                if (postBody != null) {
+                    builder.post(postBody.toRequestBody("application/json".toMediaType()))
+                }
+                http.newCall(builder.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val text = resp.body?.string().orEmpty()
+                    if (text.isBlank()) null
+                    else JsonParser.parseString(text).takeIf { it.isJsonObject }?.asJsonObject
+                }
+            }.getOrNull()
+        }
 
     private fun JsonObject?.dOrNull(k: String): Double? =
         this?.get(k)?.takeIf { !it.isJsonNull }
@@ -84,69 +122,151 @@ object RatingsFetcher {
             ?.let { runCatching { it.asInt }.getOrNull() }?.takeIf { it > 0 }
 
     suspend fun fetch(context: Context, item: MediaItem): ExternalRatings {
-        val imdbId = item.imdb?.takeIf { it.startsWith("tt") } ?: return ExternalRatings()
+        val imdbId = item.imdb?.takeIf { it.startsWith("tt") }
         val prefs = context.getSharedPreferences("trackit_ratings", Context.MODE_PRIVATE)
-        val cacheKey = "${item.type}:$imdbId"
+        // v2 key: alpha7 caches must not block the new fallback sources.
+        val cacheKey = "v2:${item.type}:${imdbId ?: item.traktId}"
         prefs.getString(cacheKey, null)?.let { raw ->
             runCatching {
                 val o = JsonParser.parseString(raw).asJsonObject
-                if (System.currentTimeMillis() - o.l("ts") < CACHE_MS) {
-                    return ExternalRatings(
-                        imdb = o.dOrNull("imdb"), imdbUrl = o.s("imdbUrl"),
-                        metacritic = o.iOrNull("metacritic"), metacriticUrl = o.s("metacriticUrl"),
-                        rtScore = o.iOrNull("rtScore"), rtAverage = o.dOrNull("rtAverage"),
-                        rtUrl = o.s("rtUrl"),
-                    )
-                }
+                val age = System.currentTimeMillis() - o.l("ts")
+                val cached = ExternalRatings(
+                    imdb = o.dOrNull("imdb"), imdbUrl = o.s("imdbUrl"),
+                    metacritic = o.iOrNull("metacritic"), metacriticUrl = o.s("metacriticUrl"),
+                    rtScore = o.iOrNull("rtScore"), rtAverage = o.dOrNull("rtAverage"),
+                    rtUrl = o.s("rtUrl"),
+                    anilist = o.iOrNull("anilist"), anilistUrl = o.s("anilistUrl"),
+                    tvmaze = o.dOrNull("tvmaze"), tvmazeUrl = o.s("tvmazeUrl"),
+                )
+                if (!cached.isEmpty && age < POSITIVE_CACHE_MS) return cached
+                if (cached.isEmpty && age < NEGATIVE_CACHE_MS) return cached
             }
         }
 
-        var result = ExternalRatings()
         var anySourceOk = false
+        var result = ExternalRatings()
 
-        // 1) Streamx: IMDb + Metacritic + RT in one keyless call.
-        val sxType = if (item.isShow) "show" else "movie"
-        val sx = getJson("https://api.streamx.qzz.io/scores/$sxType/$imdbId")
-        if (sx != null && sx.get("ok")?.takeIf { !it.isJsonNull }?.asBoolean == true &&
-            sx.s("id") == imdbId
-        ) {
-            anySourceOk = true
-            val imdbObj = sx.o("imdb")
-            result = result.copy(
-                imdb = imdbObj.dOrNull("rating"),
-                imdbUrl = imdbObj.s("url") ?: "https://www.imdb.com/title/$imdbId/",
-            )
-            if (matches(item, sx.s("title"), sx.i("year").takeIf { it > 0 })) {
+        coroutineScope {
+            val streamxJob = async {
+                if (imdbId == null) null else {
+                    val sxType = if (item.isShow) "show" else "movie"
+                    getJson("https://api.streamx.qzz.io/scores/$sxType/$imdbId")
+                }
+            }
+            val cinemetaJob = async {
+                if (imdbId == null) null else {
+                    val cmType = if (item.isShow) "series" else "movie"
+                    getJson("https://v3-cinemeta.strem.io/meta/$cmType/$imdbId.json")?.o("meta")
+                }
+            }
+            val tvmazeJob = async {
+                if (!item.isShow || imdbId == null) null
+                else getJson("https://api.tvmaze.com/lookup/shows?imdb=$imdbId")
+            }
+            val anilistJob = async {
+                if (!isAnime(item)) null else {
+                    val query = "query(\$s:String){Page(perPage:5){media(search:\$s," +
+                        "type:ANIME,sort:SEARCH_MATCH){id averageScore seasonYear format " +
+                        "title{romaji english}}}}"
+                    val body = JsonObject().apply {
+                        addProperty("query", query)
+                        add("variables", JsonObject().apply { addProperty("s", item.title) })
+                    }
+                    getJson("https://graphql.anilist.co", body.toString())
+                }
+            }
+            val wikidataJob = async {
+                if (imdbId == null) null else fetchWikidata(imdbId)
+            }
+
+            // Streamx: IMDb + Metacritic + RT.
+            val sx = streamxJob.await()
+            if (sx != null && sx.get("ok")?.takeIf { !it.isJsonNull }?.asBoolean == true &&
+                sx.s("id") == imdbId
+            ) {
+                anySourceOk = true
+                val imdbObj = sx.o("imdb")
+                result = result.copy(
+                    imdb = imdbObj.dOrNull("rating"),
+                    imdbUrl = imdbObj.s("url") ?: "https://www.imdb.com/title/$imdbId/",
+                )
                 val meta = sx.o("metacritic")
                 val rt = sx.o("rottenTomatoes")
-                result = result.copy(
-                    metacritic = meta.o("critics").iOrNull("score"),
-                    metacriticUrl = meta.s("url"),
-                    rtScore = rt.o("critics").iOrNull("score"),
-                    rtAverage = rt.o("critics").dOrNull("averageRating"),
-                    rtUrl = rt.s("url"),
-                )
+                if (matches(item, sx.s("title"), sx.i("year").takeIf { it > 0 }, rt.s("url")) ||
+                    matches(item, sx.s("title"), sx.i("year").takeIf { it > 0 }, meta.s("url"))
+                ) {
+                    result = result.copy(
+                        metacritic = meta.o("critics").iOrNull("score"),
+                        metacriticUrl = meta.s("url"),
+                        rtScore = rt.o("critics").iOrNull("score"),
+                        rtAverage = rt.o("critics").dOrNull("averageRating"),
+                        rtUrl = rt.s("url"),
+                    )
+                }
             }
-        }
 
-        // 2) Cinemeta fallback for IMDb only.
-        if (result.imdb == null) {
-            val cmType = if (item.isShow) "series" else "movie"
-            val cm = getJson("https://v3-cinemeta.strem.io/meta/$cmType/$imdbId.json")?.o("meta")
+            // Cinemeta: IMDb (parallel, fills gaps / Streamx misses).
+            val cm = cinemetaJob.await()
             if (cm != null && cm.s("imdb_id") == imdbId) {
                 anySourceOk = true
-                val year = cm.s("year")?.take(4)?.toIntOrNull()
-                if (matches(item, cm.s("name"), year)) {
+                if (result.imdb == null) {
+                    val year = cm.s("year")?.take(4)?.toIntOrNull()
+                    if (matches(item, cm.s("name"), year)) {
+                        result = result.copy(
+                            imdb = cm.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 },
+                            imdbUrl = "https://www.imdb.com/title/$imdbId/",
+                        )
+                    }
+                }
+            }
+
+            // TVMaze: shows.
+            val tv = tvmazeJob.await()
+            if (tv != null && tv.o("externals").s("imdb") == imdbId) {
+                anySourceOk = true
+                val avg = tv.o("rating").dOrNull("average")
+                if (avg != null) {
+                    result = result.copy(tvmaze = avg, tvmazeUrl = tv.s("url"))
+                }
+            }
+
+            // AniList: anime score %.
+            val al = anilistJob.await()
+            val media = al?.o("data").o("Page").arr("media")
+            if (media.isNotEmpty()) {
+                anySourceOk = true
+                val best = media.mapNotNull { it as? JsonObject }.firstOrNull { m ->
+                    val titles = listOfNotNull(m.o("title").s("romaji"), m.o("title").s("english"))
+                    val yearOk = item.year == null || m.i("seasonYear") == 0 ||
+                        kotlin.math.abs(m.i("seasonYear") - (item.year ?: 0)) <= 1
+                    yearOk && titles.any { normTitle(it) == normTitle(item.title) }
+                }
+                val score = best?.iOrNull("averageScore")
+                if (best != null && score != null) {
                     result = result.copy(
-                        imdb = cm.s("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0 },
-                        imdbUrl = "https://www.imdb.com/title/$imdbId/",
+                        anilist = score,
+                        anilistUrl = "https://anilist.co/anime/${best.i("id")}",
+                    )
+                }
+            }
+
+            // Wikidata: RT/Metacritic review scores when still missing.
+            val wd = wikidataJob.await()
+            if (wd != null) {
+                anySourceOk = true
+                if (result.rtScore == null && result.rtAverage == null && wd.rt != null) {
+                    result = result.copy(
+                        rtScore = wd.rt.first, rtAverage = wd.rt.second, rtUrl = wd.rtUrl,
+                    )
+                }
+                if (result.metacritic == null && wd.metacritic != null) {
+                    result = result.copy(
+                        metacritic = wd.metacritic, metacriticUrl = wd.metacriticUrl,
                     )
                 }
             }
         }
 
-        // Cache only when a source actually answered — a transient network
-        // failure must not blank ratings for 7 days.
         if (anySourceOk) {
             val o = JsonObject().apply {
                 addProperty("ts", System.currentTimeMillis())
@@ -157,9 +277,69 @@ object RatingsFetcher {
                 result.rtScore?.let { addProperty("rtScore", it) }
                 result.rtAverage?.let { addProperty("rtAverage", it) }
                 result.rtUrl?.let { addProperty("rtUrl", it) }
+                result.anilist?.let { addProperty("anilist", it) }
+                result.anilistUrl?.let { addProperty("anilistUrl", it) }
+                result.tvmaze?.let { addProperty("tvmaze", it) }
+                result.tvmazeUrl?.let { addProperty("tvmazeUrl", it) }
             }
             prefs.edit().putString(cacheKey, o.toString()).apply()
         }
         return result
+    }
+
+    private data class WikidataScores(
+        val rt: Pair<Int?, Double?>? = null, val rtUrl: String? = null,
+        val metacritic: Int? = null, val metacriticUrl: String? = null,
+    )
+
+    private suspend fun fetchWikidata(imdbId: String): WikidataScores? {
+        val searchUrl = "https://www.wikidata.org/w/api.php?action=query&list=search" +
+            "&format=json&srsearch=" +
+            URLEncoder.encode("haswbstatement:P345=$imdbId", "UTF-8")
+        val search = getJson(searchUrl) ?: return null
+        val qid = (search.o("query").arr("search").firstOrNull() as? JsonObject)
+            ?.s("title")?.takeIf { it.startsWith("Q") } ?: return WikidataScores()
+        val entity = getJson("https://www.wikidata.org/wiki/Special:EntityData/$qid.json")
+            ?.o("entities").o(qid) ?: return null
+        val claims = entity.o("claims") ?: return WikidataScores()
+
+        fun claimValue(prop: String): String? =
+            (claims.arr(prop).firstOrNull() as? JsonObject)
+                ?.o("mainsnak").o("datavalue").s("value")
+
+        val rtSlug = claimValue("P1258")
+        val metaSlug = claimValue("P1712")
+        var rt: Pair<Int?, Double?>? = null
+        var metacritic: Int? = null
+        claims.arr("P444").forEach { el ->
+            val claim = el as? JsonObject ?: return@forEach
+            val value = claim.o("mainsnak").o("datavalue").s("value") ?: return@forEach
+            val reviewer = (claim.o("qualifiers").arr("P447").firstOrNull() as? JsonObject)
+                ?.o("datavalue").o("value").s("id")
+            when (reviewer) {
+                "Q105584" -> { // Rotten Tomatoes
+                    rt = when {
+                        value.endsWith("%") ->
+                            value.removeSuffix("%").trim().toIntOrNull() to null
+                        value.contains("/10") ->
+                            null to value.substringBefore("/").trim().toDoubleOrNull()
+                        else -> rt
+                    }
+                }
+                "Q150248" -> { // Metacritic
+                    metacritic = when {
+                        value.contains("/") ->
+                            value.substringBefore("/").trim().toIntOrNull()
+                        else -> value.trim().toIntOrNull()
+                    }?.takeIf { it in 1..100 }
+                }
+            }
+        }
+        return WikidataScores(
+            rt = rt,
+            rtUrl = rtSlug?.let { "https://www.rottentomatoes.com/$it" },
+            metacritic = metacritic,
+            metacriticUrl = metaSlug?.let { "https://www.metacritic.com/$it" },
+        )
     }
 }

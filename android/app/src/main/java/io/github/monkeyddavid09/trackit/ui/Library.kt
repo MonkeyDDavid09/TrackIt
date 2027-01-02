@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import io.github.monkeyddavid09.trackit.data.CalendarEntry
 import io.github.monkeyddavid09.trackit.data.MediaItem
 import io.github.monkeyddavid09.trackit.data.Store
+import io.github.monkeyddavid09.trackit.data.WatchingSort
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -209,21 +210,46 @@ fun WatchingCard(store: Store, item: MediaItem, onClick: () -> Unit, onMarkNext:
 }
 
 @Composable
-fun SortBar(sortLabel: String, onSearch: () -> Unit) {
+fun SortBar(
+    sortLabel: String, onSearch: () -> Unit,
+    options: List<String> = emptyList(), onSort: (String) -> Unit = {},
+) {
+    var menuOpen by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.clip(RoundedCornerShape(999.dp)).background(C.Pill)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Filled.SwapVert, null, tint = Color.White, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(sortLabel, color = Color.White, fontSize = 13.sp, maxLines = 1, softWrap = false)
-            Spacer(Modifier.width(8.dp))
-            SectionChevron()
+        Box {
+            Row(
+                Modifier.clip(RoundedCornerShape(999.dp)).background(C.Pill)
+                    .clickable(enabled = options.isNotEmpty()) { menuOpen = true }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.SwapVert, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(sortLabel, color = Color.White, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                Spacer(Modifier.width(8.dp))
+                SectionChevron()
+            }
+            androidx.compose.material3.DropdownMenu(
+                expanded = menuOpen, onDismissRequest = { menuOpen = false },
+                containerColor = C.Card2,
+            ) {
+                options.forEach { opt ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = {
+                            Text(
+                                opt,
+                                color = if (opt == sortLabel) C.Accent else Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = if (opt == sortLabel) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        },
+                        onClick = { menuOpen = false; onSort(opt) },
+                    )
+                }
+            }
         }
         Spacer(Modifier.weight(1f))
         Row(
@@ -344,17 +370,37 @@ fun LibraryScreen(
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun PullRefresh(store: Store, content: @Composable () -> Unit) {
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = store.refreshing,
+        onRefresh = { store.refresh() },
+        modifier = Modifier.fillMaxSize(),
+    ) { content() }
+}
+
 @Composable
 private fun WatchingList(store: Store, onOpen: (MediaItem) -> Unit, onSearch: () -> Unit) {
     // Recompose when progress lands.
     @Suppress("UNUSED_EXPRESSION") store.progressVersion
     // Watching = aired unwatched remaining only; caught-up excluded (alpha6).
     val inProgress = store.inProgressShows()
+    PullRefresh(store) {
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 144.dp),
     ) {
-        item { SortBar("Recently aired", onSearch) }
+        item {
+            SortBar(
+                store.watchingSort.label, onSearch,
+                options = WatchingSort.entries.map { it.label },
+                onSort = { label ->
+                    WatchingSort.entries.firstOrNull { it.label == label }
+                        ?.let { store.updateWatchingSort(it) }
+                },
+            )
+        }
         item { SectionHeader("In Progress", inProgress.size) }
         if (inProgress.isEmpty()) {
             item {
@@ -369,6 +415,7 @@ private fun WatchingList(store: Store, onOpen: (MediaItem) -> Unit, onSearch: ()
             })
         }
     }
+    }
 }
 
 @Composable
@@ -379,11 +426,28 @@ private fun SimpleList(
     showCheck: Boolean = false, showBookmark: Boolean = false,
     trailing: (MediaItem) -> String? = { null },
 ) {
+    var sort by remember(sortLabel) { mutableStateOf(sortLabel) }
+    val sorted = when (sort) {
+        "Last watched" -> items.sortedByDescending { it.lastWatchedAt ?: "" }
+        "Recently added" -> items.sortedByDescending { it.listedAt ?: it.lastUpdatedAt ?: "" }
+        "Date dropped" -> items.sortedByDescending { it.droppedAt ?: "" }
+        "Title A–Z" -> items.sortedBy { it.title.lowercase() }
+        "Rating" -> items.sortedByDescending { it.rating }
+        "Year" -> items.sortedByDescending { it.year ?: 0 }
+        else -> items
+    }
+    PullRefresh(store) {
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 144.dp),
     ) {
-        item { SortBar(sortLabel, onSearch) }
+        item {
+            SortBar(
+                sort, onSearch,
+                options = listOf(sortLabel, "Title A–Z", "Rating", "Year").distinct(),
+                onSort = { sort = it },
+            )
+        }
         item {
             SectionHeader(
                 if (sortLabel == "Date dropped") "Dropped ${if (items.firstOrNull()?.isShow == true) "Shows" else "Movies"}" else "All",
@@ -393,13 +457,14 @@ private fun SimpleList(
         if (items.isEmpty()) {
             item { EmptyState("Nothing here yet", "Titles you add will appear here.") }
         }
-        items(items, key = { it.key }) { item ->
+        items(sorted, key = { it.key }) { item ->
             MediaListRow(
                 store, item, subtitle(item),
                 showCheck = showCheck, showBookmark = showBookmark,
                 trailingDate = trailing(item),
             ) { onOpen(item) }
         }
+    }
     }
 }
 
@@ -429,6 +494,7 @@ private fun CalendarList(store: Store, shows: Boolean, onOpen: (MediaItem) -> Un
     }
     val groups = filtered.groupBy { groupOf(it) }
 
+    PullRefresh(store) {
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 144.dp),
@@ -478,6 +544,7 @@ private fun CalendarList(store: Store, shows: Boolean, onOpen: (MediaItem) -> Un
                 CalendarRow(store, e, upcoming) { onOpen(e.item) }
             }
         }
+    }
     }
 }
 
