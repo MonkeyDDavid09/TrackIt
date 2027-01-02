@@ -250,7 +250,7 @@ fun ProfileScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(26.dp),
             ) {
-                items(tabs.size) { i ->
+                items(tabs.size, key = { tabs[it] }) { i ->
                     Column(
                         Modifier.clickable { if (tabs[i] == "Statistics") onStats() else tab = i },
                         horizontalAlignment = Alignment.CenterHorizontally,
