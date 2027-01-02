@@ -479,7 +479,7 @@ private fun WatchingList(store: Store, onOpen: (MediaItem) -> Unit, onSearch: ()
                 else EmptyState("Nothing in progress", "Shows you start watching will appear here.")
             }
         }
-        items(inProgress, key = { it.key }) { item ->
+        items(inProgress, key = { it.key }, contentType = { "watching" }) { item ->
             WatchingCard(store, item, onClick = { onOpen(item) }, onMarkNext = {
                 val s = item.nextSeason; val e = item.nextEpisode
                 if (s != null && e != null) store.markWatched(item, s, e)
@@ -495,7 +495,7 @@ private fun WatchingList(store: Store, onOpen: (MediaItem) -> Unit, onSearch: ()
             }.sortedByDescending { it.lastWatchedAt ?: "" }
             if (caughtUp.isNotEmpty()) {
                 item { SectionHeader("Caught Up", caughtUp.size) }
-                items(caughtUp, key = { "cu:" + it.key }) { item ->
+                items(caughtUp, key = { "cu:" + it.key }, contentType = { "watching" }) { item ->
                     WatchingCard(store, item, onClick = { onOpen(item) }, onMarkNext = {})
                 }
             }
@@ -543,7 +543,7 @@ private fun SimpleList(
         if (items.isEmpty()) {
             item { EmptyState("Nothing here yet", "Titles you add will appear here.") }
         }
-        items(sorted, key = { it.key }) { item ->
+        items(sorted, key = { it.key }, contentType = { "media" }) { item ->
             MediaListRow(
                 store, item, subtitle(item),
                 showCheck = showCheck, showBookmark = showBookmark,
